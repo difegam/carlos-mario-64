@@ -17,6 +17,7 @@ const path = require("path");
 const crypto = require("crypto");
 const os = require("os");
 const { pipeline } = require("stream");
+const relay = require("./relay-room.js");
 
 // Los archivos del juego viven en public/ (misma carpeta que sube Cloudflare).
 const ROOT = path.join(__dirname, "public");
@@ -112,13 +113,8 @@ const server = http.createServer((req, res) => {
 //  RELAY WEBSOCKET (implementación mínima, sin librerías)
 // =============================================================================
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-// { socket, role: null | 'game' | 'pad' | 'player', room, slot (pad), pid/name/char (player) }
+// Clientes conectados: { socket, room, state, save, send } (ver relay-room.js)
 const clients = new Set();
-
-// Límites del protocolo: mantener iguales en worker.js.
-const MAX_PLAYERS = 4;
-const MAX_NAME = 24;
-const MAX_ROOM = 32;
 
 function wsAccept(key) {
   return crypto
@@ -127,8 +123,15 @@ function wsAccept(key) {
     .digest("base64");
 }
 
-// Codifica un texto como frame WebSocket del servidor (sin máscara).
-function encodeFrame(text) {
+// Codifica un mensaje como frame WebSocket del servidor (sin máscara). Una difusión
+// manda el MISMO objeto a varios: se recuerda el último para codificarlo una vez.
+let lastObj = null, lastFrame = null;
+function encodeFrame(obj) {
+  if (obj !== lastObj) { lastFrame = buildFrame(JSON.stringify(obj)); lastObj = obj; }
+  return lastFrame;
+}
+
+function buildFrame(text) {
   const payload = Buffer.from(text, "utf8");
   const len = payload.length;
   let header;
@@ -148,86 +151,18 @@ function encodeFrame(text) {
   return Buffer.concat([header, payload]);
 }
 
-function sendTo(client, obj) {
-  try {
-    client.socket.write(encodeFrame(JSON.stringify(obj)));
-  } catch (_) {}
+// Un cliente es un "miembro" de relay-room.js: su estado vive en memoria.
+function createClient(socket) {
+  return {
+    socket, room: null, state: {},
+    save(state) { this.state = state; },
+    send(obj) { try { socket.write(encodeFrame(obj)); } catch (_) {} },
+  };
 }
 
-// Clientes con ese rol DENTRO de una sala (room). Así dos PCs distintos que
-// abran el juego a la vez (p.ej. en Render) no se pisan: cada uno tiene su
-// propia sala y sus celulares solo controlan SU juego.
-function members(role, room) {
-  return [...clients].filter((c) => c.role === role && c.room === room);
-}
-
-// El frame es igual para todos: se codifica una sola vez (y solo si hay a quién).
-function broadcast(role, room, obj, except) {
-  let frame = null;
-  for (const c of members(role, room)) {
-    if (c === except) continue;
-    try {
-      frame = frame || encodeFrame(JSON.stringify(obj));
-      c.socket.write(frame);
-    } catch (_) {}
-  }
-}
-
-function countRole(role, room) {
-  return members(role, room).length;
-}
-
-// Aviso de cuántos clientes de un rol hay en la sala (se le manda al otro lado).
-const OTHER_SIDE = { pad: "game", game: "pad" };
-function presence(role, room) {
-  return { t: "presence", role, count: countRole(role, room) };
-}
-
-// Asigna un "slot" de jugador (1 o 2) al celular que se conecta DENTRO de su
-// sala: el primer celular libre es J1, el segundo J2. Un 3er celular comparte J1.
-function assignSlot(room) {
-  const used = new Set(members("pad", room).map((c) => c.slot));
-  return used.has(1) && !used.has(2) ? 2 : 1;
-}
-
-// ---------- Multijugador ONLINE (rol "player"), igual que en worker.js ----------
-// Cada "player" es un jugador con su propia pantalla. El host (menor pid) simula
-// la carrera y manda el estado; los invitados mandan input y dibujan.
-function players(room) {
-  return members("player", room).sort((a, b) => a.pid - b.pid);
-}
-
-function assignPid(room) {
-  const used = new Set(players(room).map((c) => c.pid));
-  for (let p = 1; p <= MAX_PLAYERS; p++) if (!used.has(p)) return p;
-  return null;
-}
-
-function hostSocket(room) {
-  let host = null;
-  for (const c of clients) {
-    if (c.role === "player" && c.room === room && (!host || c.pid < host.pid)) host = c;
-  }
-  return host;
-}
-
-function isHost(client) {
-  return hostSocket(client.room) === client;
-}
-
-function rosterData(room) {
-  return players(room).map((c, i) => ({
-    pid: c.pid, name: c.name || null, char: c.char || null, host: i === 0,
-  }));
-}
-
-function broadcastToPlayers(room, obj, except) {
-  broadcast("player", room, obj, except);
-}
-
-function broadcastRoster(room, extra) {
-  broadcastToPlayers(room, { t: "roster", players: rosterData(room), ...extra });
-}
+// Así dos PCs distintos que abran el juego a la vez (p.ej. en Render) no se pisan:
+// cada uno tiene su sala y sus celulares solo controlan SU juego.
+const roommates = (client) => [...clients].filter((c) => c.room === client.room);
 
 server.on("upgrade", (req, socket) => {
   const key = req.headers["sec-websocket-key"];
@@ -242,7 +177,7 @@ server.on("upgrade", (req, socket) => {
       "Sec-WebSocket-Accept: " + wsAccept(key) + "\r\n\r\n"
   );
 
-  const client = { socket, role: null };
+  const client = createClient(socket);
   clients.add(client);
 
   let buffer = Buffer.alloc(0);
@@ -293,16 +228,8 @@ server.on("upgrade", (req, socket) => {
   });
 
   const cleanup = () => {
-    if (!clients.has(client)) return;
-    const wasHost = isHost(client);
-    clients.delete(client);
-    // Avisa a la otra parte (de la MISMA sala) que alguien se fue.
-    if (client.role === "player") {
-      // El socket ya salió de clients, así que el roster refleja el nuevo host.
-      broadcastRoster(client.room, { hostLeft: wasHost });
-    } else if (client.role) {
-      broadcast(OTHER_SIDE[client.role], client.room, presence(client.role, client.room));
-    }
+    if (!clients.delete(client)) return;
+    if (client.room) relay.leave(roommates(client), client);
   };
   socket.on("close", cleanup);
   socket.on("error", cleanup);
@@ -310,100 +237,11 @@ server.on("upgrade", (req, socket) => {
 });
 
 function handleMessage(client, raw) {
-  let msg;
-  try {
-    msg = JSON.parse(raw);
-  } catch (_) {
-    return;
-  }
-  if (!msg || typeof msg !== "object") return;   // JSON válido pero no es un mensaje (null, 5…)
-
-  if (msg.t === "hello") {
-    // Sala: la manda el juego (QR) y el celular (desde el parámetro ?room=).
-    // Sin sala válida van todos a "default" (compatibilidad hacia atrás).
-    client.room =
-      typeof msg.room === "string" && msg.room.trim()
-        ? msg.room.trim().slice(0, MAX_ROOM)
-        : "default";
-
-    // ---- Jugador ONLINE ----
-    if (msg.role === "player") {
-      const pid = assignPid(client.room);
-      if (pid === null) { sendTo(client, { t: "full" }); return; }
-      client.role = "player";
-      client.pid = pid;
-      client.name = typeof msg.name === "string" ? msg.name.slice(0, MAX_NAME) : "";
-      client.char = msg.char || null;
-      sendTo(client, { t: "welcome", pid, host: isHost(client) });
-      broadcastRoster(client.room);
-      return;
-    }
-
-    client.role = msg.role === "game" ? "game" : "pad";
-    if (client.role === "pad") {
-      client.slot = assignSlot(client.room);   // 1 = J1, 2 = J2 (por sala)
-      sendTo(client, { t: "slot", slot: client.slot }); // el celular sabe qué jugador es
-    }
-    // Confirma al recién llegado cuántos del otro lado hay en SU sala.
-    const other = OTHER_SIDE[client.role];
-    sendTo(client, presence(other, client.room));
-    // Y avisa al otro lado (misma sala) que apareció.
-    broadcast(other, client.room, presence(client.role, client.room));
-    return;
-  }
-
-  // ---- Online: elegir/actualizar personaje y nombre ----
-  if (msg.t === "pick") {
-    if (client.role !== "player") return;
-    if (typeof msg.char === "string") client.char = msg.char;
-    if (typeof msg.name === "string") client.name = msg.name.slice(0, MAX_NAME);
-    broadcastRoster(client.room);
-    return;
-  }
-
-  // ---- Online: el host arranca (misma semilla/roster para todos) ----
-  if (msg.t === "start") {
-    if (!isHost(client)) return;
-    broadcastToPlayers(client.room,
-      { t: "start", seed: msg.seed, world: msg.world, cup: msg.cup, roster: msg.roster, music: msg.music }, client);
-    return;
-  }
-
-  // ---- Online: clasificación / campeón del campeonato (host -> todos) ----
-  if (msg.t === "gp") {
-    if (!isHost(client)) return;
-    broadcastToPlayers(client.room,
-      { t: "gp", phase: msg.phase, points: msg.points, raceNum: msg.raceNum, totalRaces: msg.totalRaces }, client);
-    return;
-  }
-
-  // ---- Online: input del invitado -> solo al host ----
-  if (msg.t === "input") {
-    if (client.role !== "player") return;
-    const host = hostSocket(client.room);
-    if (host && host !== client) sendTo(host, { t: "input", pid: client.pid, keys: msg.keys });
-    return;
-  }
-
-  // ---- Online: estado del host -> a todos los invitados ----
-  if (msg.t === "state") {
-    if (!isHost(client)) return;
-    broadcastToPlayers(client.room, { t: "state", s: msg.s }, client);
-    return;
-  }
-
-  if (msg.t === "btn") {
-    // El celular manda pulsaciones -> se reenvían solo a los juegos de SU sala,
-    // con el slot del celular para que el juego sepa a qué jugador controla.
-    if (client.role !== "game") {
-      broadcast("game", client.room, { t: "btn", b: msg.b, p: msg.p, slot: client.slot || 1 });
-    }
-    return;
-  }
-
-  if (msg.t === "ping") {
-    sendTo(client, { t: "pong" });
-  }
+  const msg = relay.parseMessage(raw);
+  if (!msg) return;
+  // La sala la mandan el juego (QR) y el celular (desde ?room=) al saludar.
+  if (msg.t === "hello" && !client.room) client.room = relay.roomName(msg.room);
+  relay.receive(client.room ? roommates(client) : [client], client, msg);
 }
 
 // =============================================================================
