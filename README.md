@@ -48,9 +48,16 @@ El proyecto está listo para desplegarse en **[Render](https://render.com)** (pl
 index.html          pantallas del juego
 style.css           estilos
 control-server.js   servidor Node: sirve el juego + puente WebSocket del control
-js/data.js          datos de los personajes
+worker.js           lo mismo para Cloudflare Workers (wrangler.jsonc)
+relay-room.js       reglas de las salas (las usan los dos servidores)
+js/data.js          datos de los personajes y poderes
 js/track.js         definición de las pistas
-js/race.js          motor de la carrera (física, cámara, render en canvas)
+js/sound.js         sonidos por nombre, voces, motor y música
+js/gran-premio.js   puntos, parrilla y avance del campeonato
+js/race-sim.js      reglas de la carrera (física, poderes, rivales); sin página ni WebGL
+js/race-net.js      fotos de la carrera por red y predicción del invitado
+js/race-effects.js  quién oye y ve cada cosa que pasa en la carrera
+js/race.js          la carrera en pantalla (mundo, karts, cámaras, HUD)
 js/main.js          máquina de estados y navegación
 js/pad-keys.js      botones del mando -> teclas del juego (lo usan remote.js y touch.js)
 js/remote.js        control por celular (lado del juego)
@@ -58,6 +65,7 @@ js/touch.js         controles táctiles para jugar en el celular
 control.html        página del mando (se abre en el celular)
 assets/             arte de personajes y UI
 sonidos/            música y efectos
+test/               pruebas de las reglas: npm test
 ```
 
 ## 🤝 Contribuir
