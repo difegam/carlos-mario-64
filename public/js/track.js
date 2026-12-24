@@ -4,7 +4,7 @@
 // sus adornos especiales (túneles, estatuas, colinas, edificios).
 // musicVolume: los mundos 2 y 3 van más bajos para no tapar efectos y voces.
 //
-// Globals mutables que consume race.js: TRACK_CURVE, TRACK_LENGTH,
+// Globals mutables que consume race.js para dibujar: TRACK, TRACK_LENGTH,
 // ROAD_WIDTH, ROAD_HALF, WORLD. Se cambian con setWorld(i).
 
 // ---------- Definición de los tres mundos ----------
@@ -173,45 +173,55 @@ const WORLDS = [
 ];
 
 // ---------- Estado activo (lo que lee race.js) ----------
-let WORLD = WORLDS[0];
-let ROAD_WIDTH = WORLD.roadWidth;
-let ROAD_HALF = ROAD_WIDTH / 2;
-let TRACK_CURVE = new THREE.CatmullRomCurve3(WORLD.build(), true, "catmullrom", 0.5);
-let TRACK_LENGTH = TRACK_CURVE.getLength();
+// Un circuito ya construido: su curva, sus medidas y su mundo. Quien guarda uno
+// (la simulación de una carrera) no se entera si luego se cambia el mundo activo.
+function createTrack(index) {
+  const world = WORLDS[((index % WORLDS.length) + WORLDS.length) % WORLDS.length];
+  const curve = new THREE.CatmullRomCurve3(world.build(), true, "catmullrom", 0.5);
 
-// Cambia el mundo activo (0..2) y reconstruye la curva global.
+  // Posición y marco de referencia en el parámetro u (0..1).
+  // pos incluye la altura (y) para las lomas; la normal es horizontal.
+  function frame(u) {
+    u = ((u % 1) + 1) % 1;
+    const pos = curve.getPointAt(u);
+    const tangent = curve.getTangentAt(u).normalize();
+    const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+    return { pos, tangent, normal };
+  }
+
+  // Punto a 'lateral' unidades del centro de la pista en u (+ derecha, - izquierda)
+  function point(u, lateral) {
+    const f = frame(u);
+    return {
+      f, x: f.pos.x + f.normal.x * lateral, y: f.pos.y, z: f.pos.z + f.normal.z * lateral,
+    };
+  }
+
+  return { world, curve, frame, point, length: curve.getLength(), half: world.roadWidth / 2 };
+}
+
+let TRACK, WORLD, ROAD_WIDTH, ROAD_HALF, TRACK_LENGTH;
+
+// Cambia el circuito activo (el que dibujan race.js y las vistas previas).
 function setWorld(index) {
-  WORLD = WORLDS[((index % WORLDS.length) + WORLDS.length) % WORLDS.length];
+  TRACK = createTrack(index);
+  WORLD = TRACK.world;
   ROAD_WIDTH = WORLD.roadWidth;
-  ROAD_HALF = ROAD_WIDTH / 2;
-  TRACK_CURVE = new THREE.CatmullRomCurve3(WORLD.build(), true, "catmullrom", 0.5);
-  TRACK_LENGTH = TRACK_CURVE.getLength();
+  ROAD_HALF = TRACK.half;
+  TRACK_LENGTH = TRACK.length;
   return WORLD;
 }
+setWorld(0);
 
-// Posición y marco de referencia en el parámetro u (0..1).
-// pos incluye la altura (y) para las lomas; la normal es horizontal.
-function trackFrame(u) {
-  u = ((u % 1) + 1) % 1;
-  const pos = TRACK_CURVE.getPointAt(u);
-  const tangent = TRACK_CURVE.getTangentAt(u).normalize();
-  const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
-  return { pos, tangent, normal };
-}
-
-// Punto a 'lateral' unidades del centro de la pista en u (+ derecha, - izquierda)
-function trackPoint(u, lateral) {
-  const f = trackFrame(u);
-  return {
-    f, x: f.pos.x + f.normal.x * lateral, y: f.pos.y, z: f.pos.z + f.normal.z * lateral,
-  };
-}
+// Atajos sobre el circuito activo
+function trackFrame(u) { return TRACK.frame(u); }
+function trackPoint(u, lateral) { return TRACK.point(u, lateral); }
 
 // Puntos 2D (XZ) para dibujar el minimapa
 function minimapPoints(samples = 120) {
   const arr = [];
   for (let i = 0; i <= samples; i++) {
-    const p = TRACK_CURVE.getPointAt(i / samples);
+    const p = TRACK.curve.getPointAt(i / samples);
     arr.push({ x: p.x, z: p.z });
   }
   return arr;

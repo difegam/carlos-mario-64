@@ -18,8 +18,8 @@ const OTHER_SIDE = { pad: "game", game: "pad" };
 
 // Mensajes que solo el anfitrión puede mandar, con los campos que se reenvían.
 const HOST_MESSAGES = {
-  start: ["seed", "world", "cup", "roster", "music"],
-  gp: ["phase", "points", "raceNum", "totalRaces"],
+  start: ["world", "roster", "music", "grid"],
+  gp: ["phase", "gp"],
   state: ["s"],
 };
 

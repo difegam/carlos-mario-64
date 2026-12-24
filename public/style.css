@@ -1179,6 +1179,7 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
 }
 .lobby-char img { width: 100%; max-width: 70px; aspect-ratio: 1; object-fit: cover; border-radius: 8px; }
 .lobby-char span { font-size: 10px; font-weight: 700; letter-spacing: .5px; }
+.lobby-char:disabled { opacity: .35; cursor: not-allowed; }
 .lobby-char.picked { border-color: #ffe600; transform: scale(1.05); box-shadow: 0 0 14px rgba(255,230,0,.5); }
 
 /* Lobby: acciones */

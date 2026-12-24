@@ -5,8 +5,9 @@
 //  SU instancia: el conteo de teclas pulsadas no se comparte entre los dos.
 //
 //  J1 (slot 1) usa flechas + Espacio; J2 (slot 2) usa WASD + F. A y B cambian
-//  según el contexto: en carrera A = acelerar y B = derrape / poder; en menús
-//  A = confirmar y B = volver.
+//  según racePhase(): en carrera A = acelerar y B = derrape / poder; en menús
+//  A = confirmar y B = volver. Tras la meta los dos confirman: quien viene
+//  machacando B no debe salirse del campeonato por accidente.
 // =============================================================================
 
 const PAD_KEYS = {
@@ -17,7 +18,8 @@ const PAD_KEYS = {
       LEFT: { code: "ArrowLeft", key: "ArrowLeft" },
       RIGHT: { code: "ArrowRight", key: "ArrowRight" },
     },
-    race: { A: { code: "ArrowUp", key: "ArrowUp" }, B: { code: "Space", key: " " } },
+    racing: { A: { code: "ArrowUp", key: "ArrowUp" }, B: { code: "Space", key: " " } },
+    results: { A: { code: "Enter", key: "Enter" }, B: { code: "Enter", key: "Enter" } },
     menu: { A: { code: "Enter", key: "Enter" }, B: { code: "Escape", key: "Escape" } },
   },
   2: {
@@ -27,13 +29,13 @@ const PAD_KEYS = {
       LEFT: { code: "KeyA", key: "a" },
       RIGHT: { code: "KeyD", key: "d" },
     },
-    race: { A: { code: "KeyW", key: "w" }, B: { code: "KeyF", key: "f" } },
+    racing: { A: { code: "KeyW", key: "w" }, B: { code: "KeyF", key: "f" } },
+    results: { A: { code: "KeyF", key: "f" }, B: { code: "KeyF", key: "f" } },
     menu: { A: { code: "KeyF", key: "f" }, B: { code: "KeyG", key: "g" } },
   },
 };
 
-// isRacing(): ¿hay una carrera en curso? Decide qué hacen A y B al pulsarlos.
-function createPadKeys(isRacing) {
+function createPadKeys() {
   // Varios botones pueden mapear a la misma tecla (p.ej. UP y A -> ArrowUp).
   // Solo emitimos keydown al pasar de 0->1 y keyup al pasar de 1->0, para que
   // soltar un botón no "suelte" una tecla que otro botón sigue manteniendo.
@@ -50,7 +52,7 @@ function createPadKeys(isRacing) {
     const id = (slot || 1) + ":" + button;
     if (activeByButton.has(id)) return;   // ya estaba abajo
     const keys = PAD_KEYS[slot === 2 ? 2 : 1];
-    const k = keys.dirs[button] || (isRacing() ? keys.race : keys.menu)[button];
+    const k = keys.dirs[button] || keys[racePhase()][button];
     if (!k || !k.code) return;            // botón desconocido
     activeByButton.set(id, k);
     const n = (codeCount.get(k.code) || 0) + 1;

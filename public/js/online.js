@@ -11,7 +11,7 @@
 //  race.js con el WebSocket durante la carrera y lleva el campeonato.
 // =============================================================================
 
-(function () {
+const Online = (function () {
   "use strict";
 
   const WS_BASE = (location.protocol === "https:" ? "wss://" : "ws://") + location.host;
@@ -20,7 +20,7 @@
   let ws = null;
   let room = null;         // código de la sala (4 chars)
   let myPid = null;        // 1..4 asignado por el servidor
-  let isHost = false;
+  let isHost = false;      // lo decide el servidor (relay-room.js)
   let roster = [];         // [{pid, name, char, host}]
   let myChar = null;       // id del personaje elegido
 
@@ -76,20 +76,14 @@
     }
   }
 
-  // Envío en TIEMPO REAL (snapshots del host / input del invitado): si el socket
-  // está congestionado (red celular lenta), NO encolamos más mensajes. Encolar
-  // solo acumula retraso: el juego se ve "trabado" y luego pega un salto. Es mejor
-  // descartar ese frame y mandar el siguiente estado, ya más fresco, cuando el
-  // buffer se vacíe. bufferedAmount = bytes aún sin salir del navegador.
-  function sendRealtime(obj) {
-    if (!ws || ws.readyState !== 1) return;
-    // Umbral BAJO a propósito: cada snapshot pesa ~0,7 KB, así que 6 KB son ~8
-    // snapshots (~0,3 s) ya en cola. Pasado eso, seguir encolando solo acumula
-    // retraso: el juego se siente "lento" y da saltos. Mejor soltar este frame y
-    // mandar el siguiente estado, más fresco, cuando la cola baje. (Antes eran
-    // 16 KB ≈ casi 1 s de lag acumulado antes de reaccionar.)
-    if (ws.bufferedAmount > 6144) return;
-    try { ws.send(JSON.stringify(obj)); } catch (_) {}
+  // Mensajes en TIEMPO REAL (fotos del anfitrión / input del invitado): con el
+  // socket congestionado (red celular lenta) NO se encolan más, porque eso solo
+  // acumula retraso: el juego se ve "trabado" y luego pega un salto. Mejor saltarse
+  // ese y mandar el siguiente, ya más fresco. Umbral BAJO a propósito: 6 KB son ~8
+  // fotos (~0,3 s) en cola. Se pregunta ANTES de armar el mensaje, para no gastar
+  // los eventos que llevaría.
+  function canSendNow() {
+    return ws && ws.readyState === 1 && ws.bufferedAmount <= 6144;
   }
 
   function handle(msg) {
@@ -111,17 +105,21 @@
         roster = msg.players || [];
         // ¿me quedé como host? (p.ej. si el anfitrión se fue)
         const me = roster.find((p) => p.pid === myPid);
-        if (me) isHost = !!me.host;
+        if (me) {
+          isHost = !!me.host;
+          myChar = me.char;      // si otro cogió antes el que pedí, no es mío
+        }
         // Si el anfitrión se cae EN PLENA carrera, nadie la está simulando:
         // se corta para todos y se vuelve a la sala de espera.
-        if (msg.hostLeft && raceActive) {
+        if (msg.hostLeft && (netRace || loading)) {
           exitRace();
           showLobbyNote("El anfitrión se desconectó. La carrera se detuvo.");
           renderLobby();
           break;
         }
-        if (msg.hostLeft) showLobbyNote("El anfitrión se fue. " + (isHost ? "Ahora mandas tú." : ""));
         renderLobby();
+        if (msg.hostLeft) showLobbyNote("El anfitrión se fue. " + (isHost ? "Ahora mandas tú." : ""));
+        if (gpScreen) showGp(gpScreen);   // en la clasificación: puede que ahora avance yo
         break;
 
       case "start":
@@ -131,7 +129,8 @@
 
       case "gp":
         // Clasificación / campeón que manda el host entre carreras.
-        showGp(msg);
+        gp = GranPremio.fromJSON(msg.gp);
+        showGp(msg.phase);
         break;
 
       // "state" e "input" los consume la carrera en red.
@@ -214,11 +213,16 @@
   }
 
   function pickChar(id) {
+    if (takenByOther(id)) return;
     myChar = id;
     send({ t: "pick", char: id });
     // suena la voz del personaje al elegirlo (igual que en la selección local)
-    if (window.playCharVoice) window.playCharVoice(id);
+    Sound.voice(id);
     renderLobby();
+  }
+
+  function takenByOther(id) {
+    return roster.some((p) => p.char === id && p.pid !== myPid);
   }
 
   function renderLobby() {
@@ -241,9 +245,10 @@
       });
     }
 
-    // Resalta mi personaje elegido
+    // Resalta mi personaje y bloquea los que ya tienen otros
     document.querySelectorAll("#lobby-char-grid .lobby-char").forEach((b) => {
       b.classList.toggle("picked", b.dataset.char === myChar);
+      b.disabled = takenByOther(b.dataset.char);
     });
 
     // Botón de arrancar: solo el host, y solo si ya eligió personaje.
@@ -274,14 +279,8 @@
   // El host arranca el campeonato: reinicia puntos y lanza la 1ª carrera.
   function hostStart() {
     if (!isHost || !myChar) return;
-    champPoints = {};
-    champIdx = 0;
-    const seed = (Math.random() * 1e9) | 0;
-    // El host elige la canción y la manda: así toda la sala oye la misma.
-    const music = pickRandomMusic();
-    const payload = { t: "start", seed, world: GP_WORLDS[0], cup: 0, roster, music };
-    send(payload);
-    beginNetRace(payload);     // el host también arranca su propia carrera
+    gp = new GranPremio(CUPS[0].maps);     // los mismos mundos que la copa local
+    hostStartRace();
   }
 
   // ---------------------------------------------------------------------------
@@ -316,25 +315,20 @@
     $("lobby-share").addEventListener("click", doShare);
     $("lobby-start").addEventListener("click", hostStart);
 
-    // Avanzar el campeonato tocando en cualquier parte de la pantalla (celular).
-    $("screen-standings").addEventListener("click", () => {
-      if (gpScreen === "standings" && isHostFlag) hostNextRace();
-    });
-    $("screen-champion").addEventListener("click", () => {
-      if (gpScreen === "champion") exitRace();
-    });
-    // Tras la meta: tocar los resultados avanza (host) el campeonato.
-    const results = document.getElementById("race-results");
-    if (results) results.addEventListener("click", () => {
-      if (!raceActive || !netRace) return;
-      if ((netRace.finished || netRace._resultsShown) && isHostFlag) hostFinishRace();
-    });
+    // Avanzar el campeonato tocando la pantalla (celular): lo mismo que confirmar.
+    for (const id of ["screen-standings", "screen-champion", "race-results"]) {
+      $(id).addEventListener("click", () => { if (playing()) confirm(); });
+    }
 
-    // ESC / "atrás" dentro de online: volver y cerrar la sala.
     window.addEventListener("keydown", (e) => {
-      if (e.code !== "Escape") return;
-      if (state === "lobby") { leave(); }
-      else if (state === "online") { showScreen("mode"); }
+      const ok = e.code === "Enter" || e.code === "KeyF" || e.code === "Space";
+      if (playing()) {
+        if (e.code === "Escape") exitRace();
+        else if (ok && !e.repeat) confirm();
+      } else if (e.code === "Escape") {
+        if (state === "lobby") leave();
+        else if (state === "online") showScreen("mode");
+      }
     });
   }
 
@@ -375,27 +369,19 @@
   }
 
   // ===========================================================================
-  //  CARRERA EN RED (host / invitado) — orquesta race.js con el WebSocket
+  //  CARRERA EN RED (host / invitado) — une race.js con el WebSocket
   // ===========================================================================
-  let netRace = null;
-  let isHostFlag = false;
-  let pidIndex = {};        // pid -> índice de jugador en la carrera
-  let raceActive = false;
-  let snapTimer = null, inputTimer = null;
-  let raceKeysWired = false;
+  let netRace = null;       // Race en curso
+  let loading = false;      // construyendo la siguiente
+  let racing = [];          // roster con el que se corre, en orden de jugador
+  let sendTimer = null;
+  let gp = null;            // GranPremio: lo lleva el host, los demás tienen copia
+  let gpScreen = null;      // "standings" | "champion" | null
 
-  // ---- Campeonato: 4 carreras seguidas sumando puntos, luego el campeón ----
-  const GP_WORLDS = CUPS[0].maps;        // los mismos mundos que la copa local
-  let champPoints = null;                // (host) id de personaje -> puntos
-  let champIdx = 0;                      // índice de la carrera actual
-  let gpScreen = null;                   // "standings" | "champion" | null
+  // ¿estamos en carrera o entre carreras? (las teclas son nuestras, no del menú)
+  function playing() { return !!netRace || loading || gpScreen !== null; }
 
-  function isOnlineHuman(id) { return roster.some((p) => p.char === id); }
-
-  function stopTimers() {
-    if (snapTimer) { clearInterval(snapTimer); snapTimer = null; }
-    if (inputTimer) { clearInterval(inputTimer); inputTimer = null; }
-  }
+  function isOnlineHuman(id) { return racing.some((p) => p.char === id); }
 
   // Overlay "CARGANDO…" para dar feedback inmediato mientras se construye el
   // mundo nuevo (la escena 3D pesa y congela ~1-2s en el celular).
@@ -410,8 +396,8 @@
         "color:#ffe600;font:800 22px system-ui,sans-serif;letter-spacing:1px;";
       document.body.appendChild(el);
     }
-    const n = GP_WORLDS.indexOf(world); const idx = n >= 0 ? n + 1 : 1;
-    el.innerHTML = `<div style="font-size:46px">🏁</div><div>CARGANDO CARRERA ${idx} DE ${GP_WORLDS.length}…</div>`;
+    const maps = CUPS[0].maps;
+    el.innerHTML = `<div style="font-size:46px">🏁</div><div>CARGANDO CARRERA ${maps.indexOf(world) + 1} DE ${maps.length}…</div>`;
     el.style.display = "flex";
   }
   function hideLoading() {
@@ -419,175 +405,117 @@
     if (el) el.style.display = "none";
   }
 
-  // cfg = mensaje "start" del host: { world, roster, music }
-  function beginNetRace(cfg) {
-    // Roster ordenado por pid -> índices de jugador estables en todos los equipos.
-    const r = (cfg.roster || roster).slice().sort((a, b) => a.pid - b.pid);
-    // Completa los personajes no elegidos con los que queden libres.
-    const used = new Set(r.map((p) => p.char).filter(Boolean));
-    const spare = CHARACTERS.filter((c) => !used.has(c.id)).map((c) => c.id);
-    const chars = r.map((p) => {
-      const id = p.char || spare.shift() || CHARACTERS[0].id;
-      return CHARACTERS.find((c) => c.id === id) || CHARACTERS[0];
-    });
+  // HOST: lanza la carrera que toca del Gran Premio.
+  function hostStartRace() {
+    // A quien no eligió se le asigna un personaje libre, aquí y no en cada equipo.
+    const taken = new Set(roster.map((p) => p.char));
+    const spare = CHARACTERS.filter((c) => !taken.has(c.id));
+    const msg = {
+      t: "start", world: gp.world, grid: gp.grid(),
+      roster: roster.map((p) => ({ ...p, char: p.char || spare.shift().id })),
+      music: Sound.music.pick(),   // toda la sala oye la misma canción
+    };
+    send(msg);
+    beginNetRace(msg);
+  }
 
-    const localIndex = Math.max(0, r.findIndex((p) => p.pid === myPid));
-    pidIndex = {};
-    r.forEach((p, i) => { pidIndex[p.pid] = i; });
-    isHostFlag = isHost;
+  // cfg = mensaje "start" del host: { world, grid, roster, music }
+  function beginNetRace(cfg) {
+    // Por pid: índices de jugador iguales en todos los equipos.
+    racing = cfg.roster.slice().sort((a, b) => a.pid - b.pid);
+    const localIndex = racing.findIndex((p) => p.pid === myPid);
+    if (localIndex < 0) return;          // entré cuando ya arrancaba: espero en la sala
+    const role = isHost ? "host" : "guest";
+    endNetRace();
     gpScreen = null;                     // ya no estamos en clasificación/campeón
 
     // Feedback YA: pinta "CARGANDO…" y construye el mundo en el siguiente frame,
     // para que el celular no se vea congelado al tocar A.
-    showLoading(cfg.world || 0);
+    loading = true;
+    showLoading(cfg.world);
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      setWorld(cfg.world || 0);          // fija el mundo antes de construir la pista
-      showScreen("race");
-      const canvas = document.getElementById("race-canvas");
-      netRace = new Race(canvas, chars, null, null);
-      netRace.setNet({ role: isHostFlag ? "host" : "guest", localIndex });
-      netRace.start();
-      raceActive = true;
-      window.__netRace = netRace;   // la lee touch.js (y sirve para depurar)
       hideLoading();
+      if (!loading) return;              // mientras tanto se canceló
+      loading = false;
+      setWorld(cfg.world);               // fija el mundo antes de construir la pista
+      showScreen("race");
+      netRace = new Race(document.getElementById("race-canvas"), {
+        players: racing.map((p) => characterById(p.char)),
+        grid: cfg.grid,
+        net: { role, localIndex },
+      });
+      netRace.start();
+      Sound.music.start(cfg.world, cfg.music);
 
-      setMusicForWorld(cfg.world || 0, cfg.music);  // misma canción que el host
-      startMusic();
-
-      // Host: envía snapshots. Invitado: envía su input.
-      stopTimers();
-      if (isHostFlag) {
-        snapTimer = setInterval(() => {
-          if (raceActive && netRace) sendRealtime({ t: "state", s: netRace.netSnapshot() });
-        }, 40);
-      } else {
-        inputTimer = setInterval(() => {
-          if (raceActive && netRace) sendRealtime({ t: "input", keys: netRace.netLocalInput() });
-        }, 50);
-      }
-      wireRaceKeys();
+      // Host: envía fotos. Invitado: envía su input.
+      sendTimer = role === "host"
+        ? setInterval(() => { if (canSendNow()) send({ t: "state", s: netRace.netSnapshot() }); }, 40)
+        : setInterval(() => { if (canSendNow()) send({ t: "input", keys: netRace.localInput() }); }, 50);
     }));
   }
 
   // Mensajes de red de la carrera (enrutados desde handle()).
   function onNet(msg) {
-    if (!raceActive || !netRace) return;
-    if (msg.t === "state" && !isHostFlag) {
+    if (!netRace) return;
+    if (msg.t === "state") {
       netRace.netApply(msg.s);
-    } else if (msg.t === "input" && isHostFlag) {
-      const idx = pidIndex[msg.pid];
-      if (idx != null) netRace.setRemoteInput(idx, msg.keys || {});
+    } else {
+      const i = racing.findIndex((p) => p.pid === msg.pid);
+      if (i >= 0) netRace.setRemoteInput(i, msg.keys || {});
     }
   }
 
   function endNetRace() {
-    raceActive = false;
-    stopTimers();
-    if (netRace) { try { netRace.stop(); } catch (_) {} netRace = null; }
-    window.__netRace = null;             // no retener la escena terminada
+    loading = false;
+    clearInterval(sendTimer);
+    if (netRace) netRace.stop();
+    netRace = null;
   }
 
-  // Abandonar el campeonato: vuelve a la sala y limpia los puntos.
+  // Abandonar el campeonato: vuelve a la sala.
   function exitRace() {
     gpScreen = null;
-    champPoints = null; champIdx = 0;
+    gp = null;
     endNetRace();
     showLobby();
   }
 
-  // ---- Campeonato: avanzar entre carreras ----
+  // ENTER / A / toque: qué significa según dónde estemos.
+  function confirm() {
+    if (gpScreen === "champion") { exitRace(); return; }
+    if (!isHost) return;                 // avanza el anfitrión
+    if (gpScreen === "standings") {
+      if (!gp.next()) return;
+      gpScreen = null;
+      hostStartRace();
+    } else if (netRace && racePhase() === "results") {
+      hostFinishRace();
+    }
+  }
 
-  // HOST: termina la carrera actual, suma los puntos y manda clasificación/campeón.
+  // HOST: termina la carrera, suma los puntos y manda clasificación/campeón.
   function hostFinishRace() {
-    if (!isHostFlag || !netRace) return;
-    // Ranking de los 8 corredores (llegados por orden; el resto por progreso).
-    const ranking = netRace.racers
-      .map((rc) => ({ id: rc.character.id, rank: netRace._rankOf(rc) }))
-      .sort((a, b) => b.rank - a.rank);
-    champPoints = champPoints || {};
-    ranking.forEach((e, i) => {
-      champPoints[e.id] = (champPoints[e.id] || 0) + (PLACE_POINTS[i] || 0);
-    });
-    const isLast = champIdx >= GP_WORLDS.length - 1;
-    const payload = { phase: isLast ? "champion" : "standings", points: champPoints,
-                      raceNum: champIdx + 1, totalRaces: GP_WORLDS.length };
-    send(Object.assign({ t: "gp" }, payload));
-    showGp(payload);
+    gp.score(netRace.standings());
+    const phase = gp.isLast ? "champion" : "standings";
+    send({ t: "gp", phase, gp });
+    showGp(phase);
   }
 
-  // HOST: desde la clasificación, arranca la siguiente carrera.
-  function hostNextRace() {
-    if (!isHostFlag) return;
-    champIdx++;
-    const world = GP_WORLDS[champIdx] || 0;
-    const seed = (Math.random() * 1e9) | 0;
-    const music = pickRandomMusic();   // misma canción para toda la sala
-    send({ t: "start", seed, world, cup: 0, roster, music });
-    beginNetRace({ world, roster, music });
+  // Pinta la clasificación o el campeón (host e invitados).
+  function showGp(phase) {
+    endNetRace();                        // corta la carrera antes de mostrar
+    gpScreen = phase;
+    if (phase === "champion") {
+      renderChampion(gp.standings(), isOnlineHuman,
+        isHost ? "Toca A / ENTER para volver a la sala" : "¡Fin del campeonato!");
+    } else {
+      renderStandings(gp, isOnlineHuman,
+        isHost ? "Toca A / ENTER para la siguiente carrera" : "Esperando al anfitrión…");
+    }
   }
 
-  // Pinta la clasificación o el campeón (host e invitados) con los puntos del host.
-  function showGp(data) {
-    if (raceActive) endNetRace();          // corta la carrera antes de mostrar
-    gpScreen = data.phase;
-    const ranking = Object.keys(data.points || {})
-      .map((id) => ({ character: CHARACTERS.find((c) => c.id === id), points: data.points[id] }))
-      .filter((e) => e.character)
-      .sort((a, b) => b.points - a.points);
-    if (data.phase === "champion") renderChampion(ranking);
-    else renderStandings(ranking, data);
-  }
-
-  function renderStandings(ranking, data) {
-    $("standings-head").textContent = `CLASIFICACIÓN · CARRERA ${data.raceNum} DE ${data.totalRaces}`;
-    const listEl = $("standings-list");
-    listEl.innerHTML = "";
-    ranking.forEach((e, i) => listEl.appendChild(standingsRow(e, i, isOnlineHuman)));
-    $("standings-hint").textContent = isHostFlag
-      ? "Toca A / ENTER para la siguiente carrera"
-      : "Esperando al anfitrión…";
-    showScreen("standings");
-  }
-
-  function renderChampion(ranking) {
-    renderPodium(ranking, isOnlineHuman);
-    const hint = document.querySelector("#screen-champion .hint");
-    if (hint) hint.textContent = isHostFlag ? "Toca A / ENTER para volver a la sala" : "¡Fin del campeonato!";
-    showScreen("champion");
-  }
-
-  function wireRaceKeys() {
-    if (raceKeysWired) return;
-    raceKeysWired = true;
-    window.addEventListener("keydown", (e) => {
-      const confirm = e.code === "Enter" || e.code === "KeyF" || e.code === "Space";
-      // --- Pantalla de clasificación (entre carreras) ---
-      if (gpScreen === "standings") {
-        if (e.code === "Escape") { exitRace(); return; }
-        if (confirm && isHostFlag) hostNextRace();
-        return;
-      }
-      // --- Pantalla de campeón (fin del campeonato) ---
-      if (gpScreen === "champion") {
-        if (confirm || e.code === "Escape") exitRace();
-        return;
-      }
-      // --- En carrera ---
-      if (!raceActive || !netRace) return;
-      if (e.code === "Escape") { exitRace(); return; }
-      if ((netRace.finished || netRace._resultsShown) && confirm) {
-        if (isHostFlag) hostFinishRace();   // el host avanza el campeonato
-        // el invitado espera a que el host avance
-      }
-    });
-  }
-
-  // Estado que consultan main.js y touch.js
-  window.OnlineRace = {
-    get active() { return raceActive; },
-    get inGp() { return gpScreen != null; },
+  return {
+    enter,
+    get playing() { return playing(); },
   };
-
-  // API pública usada por main.js
-  window.Online = { enter };
 })();

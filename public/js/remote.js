@@ -12,20 +12,7 @@
 (function () {
   "use strict";
 
-  // ---- ¿Estamos corriendo una carrera (no en menú ni en resultados)? ----
-  function isRacing() {
-    // Online: la carrera vive en __netRace. En el host "finished" nunca se activa;
-    // sus resultados se reconocen por _resultsShown.
-    if (window.OnlineRace && window.OnlineRace.active && window.__netRace) {
-      return !window.__netRace.finished && !window.__netRace._resultsShown;
-    }
-    return (
-      typeof state !== "undefined" && state === "race" &&
-      typeof currentRace !== "undefined" && currentRace && !currentRace.finished
-    );
-  }
-
-  const { press: pressButton, release: releaseButton, releaseAll } = createPadKeys(isRacing);
+  const { press: pressButton, release: releaseButton, releaseAll } = createPadKeys();
 
   // =========================================================================
   //  WebSocket (rol "game")
@@ -133,7 +120,7 @@
     // Botón para desbloquear el audio del juego (requiere un click real en el PC)
     const soundBtn = panel.querySelector("#remote-sound");
     soundBtn.addEventListener("click", () => {
-      if (window.unlockAllAudio) window.unlockAllAudio();
+      Sound.unlock();
       soundBtn.textContent = "🔊 Sonido activado";
       soundBtn.classList.add("done");
       setTimeout(() => { soundBtn.style.display = "none"; }, 1400);

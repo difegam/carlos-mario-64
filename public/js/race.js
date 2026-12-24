@@ -1,96 +1,70 @@
-// Motor de carrera 3D (Three.js / WebGL) estilo Mario Kart 64.
-// Cámara de persecución detrás del kart, carretera 3D, rivales en sprites,
-// césped, árboles, muro a rayas y niebla para el look clásico de N64.
-
-const MAX_SPEED = 85;        // unidades/seg
-const ACCEL = 55;
-const BRAKE = 95;
-const OFFROAD_MAX = MAX_SPEED * 0.45;
-const OFFROAD_DECEL = 70;
-const STEER = 16;            // desplazamiento lateral por seg a velocidad máxima
-const CENTRIFUGAL = 28;      // deriva muy leve hacia afuera (no "guía" el carro; el volante manda)
-const FIELD_SIZE = 8;        // corredores en pista SIEMPRE (jugadores + rivales), pase lo que pase
+// La carrera EN PANTALLA (Three.js / WebGL), estilo Mario Kart 64: el mundo, los
+// karts, las cámaras y el HUD. Las reglas están en race-sim.js; aquí se lee lo que
+// diga la simulación y se dibuja, igual en local, como anfitrión o como invitado.
 
 // Reutiliza entre carreras las imágenes ya descargadas (cada carrera crea sus
 // propias texturas a partir de ellas).
 THREE.Cache.enabled = true;
 
+// ¿Qué tiene delante quien mira esta pantalla?
+//   "racing"   corriendo (o en la intro)
+//   "results"  con los resultados delante, aunque otros sigan corriendo
+//   "menu"     fuera de carrera
+function racePhase() {
+  if (!Race.current) return "menu";
+  return Race.current.resultsShown ? "results" : "racing";
+}
+
 class Race {
-  // characters: un personaje (1 jugador) o un array de personajes (pantalla dividida)
-  constructor(canvas, characters, onFinish, gridOrder) {
+  // La carrera en marcha, o null. La ponen y la quitan start() y stop().
+  static current = null;
+
+  // players: personajes de los humanos (2 en local = pantalla dividida)
+  // grid: orden de parrilla (ids, de delante hacia atrás)
+  // onFinish(ids): orden de llegada, al salir los resultados
+  // net: { role: "host" | "guest", localIndex } si es online
+  constructor(canvas, { players, grid, onFinish = null, net = null }) {
     this.canvas = canvas;
-    this.characterList = Array.isArray(characters) ? characters : [characters];
-    this.numPlayers = this.characterList.length;
-    this.onFinish = onFinish || null;   // callback del Grand Prix (orden final)
-    this.gridOrder = gridOrder || null; // orden de parrilla (ids delante→atrás)
+    this.onFinish = onFinish;
+    this.net = net;
     this.world = WORLD;                  // mundo activo (ya fijado por setWorld)
-
-    this.totalLaps = 3;
-    this.raceTime = 0;
-    this.finished = false;     // true cuando TODOS los humanos terminaron
     this.running = false;
-
-    // Máquina de la intro: toma frontal -> toma trasera -> semáforo -> carrera
-    this.phase = "introFront";
-    this.phaseTime = 0;
-    this.INTRO_FRONT = 2.0;
-    this.INTRO_BACK = 1.6;
-    this.LIGHT_STEP = 1.0;   // duración de cada luz del semáforo
-
-    this.projectiles = [];     // caparazones / bolas de fuego en vuelo
-    this.bananas = [];         // plátanos sobre la pista
-    this._contacts = new Set();// pares de corredores en contacto (anti-rebote)
-    this._finishSeq = 0;       // contador de orden de llegada (humanos y rivales)
+    this.resultsShown = false;
 
     this.keys = {};
     this._onKeyDown = (e) => { this.keys[e.code] = true; };
     this._onKeyUp = (e) => { this.keys[e.code] = false; };
     this._loop = this._loop.bind(this);
 
+    this.sim = new RaceSim({ track: TRACK, players, grid });
+    this.replica = net && net.role === "guest" ? new RaceReplica(this.sim, net.localIndex) : null;
+    this.players = this.sim.players;
+    this.racers = this.sim.racers;
+    // Jugadores que se ven en ESTA pantalla: online solo el propio.
+    this.viewers = net ? [this.players[net.localIndex]] : this.players;
+    this.remoteInputs = {};              // host: índice de jugador -> input que llegó
+    this.effects = new RaceEffects(this._output(), this.viewers.map((P) => P.index), net && net.role);
+
     this._initThree();
     this._buildWorld();
-    this._buildRacers();
-    this._buildItemBoxes();
+    this._buildKarts();
+    this._buildSprites();
     this._buildHUD();
   }
 
-  // Progreso para clasificar: los que cruzaron la meta van por orden de llegada
-  // (el 1ro en cruzar, primero); los demás por distancia recorrida.
-  _rankOf(r) {
-    if (r.finished) return this.totalLaps + 1 - (r.finishOrder || 0) * 0.0001;
-    return r.progress ?? 0;
-  }
+  // ---------------- Teclado ----------------
+  _pressed(codes) { return codes.some((c) => this.keys[c]); }
 
-  // ¿alguna de las teclas del mapa de un jugador está pulsada?
-  _pressed(codes) {
-    for (const c of codes) if (this.keys[c]) return true;
-    return false;
-  }
-
-  // Lee el input de un jugador como booleanos {accel,brake,left,right,use}.
-  // Online: un jugador remoto (en el host) trae su input por la red en P.netInput;
-  // los jugadores locales lo leen del teclado/táctil con su mapa de teclas.
-  _readInput(P) {
-    if (P.netInput) return P.netInput;
-    return {
-      accel: this._pressed(P.inputMap.accel),
-      brake: this._pressed(P.inputMap.brake),
-      left: this._pressed(P.inputMap.left),
-      right: this._pressed(P.inputMap.right),
-      use: this._pressed(P.inputMap.use),
-    };
-  }
-
-  // Mapa de teclas por jugador. Con 1 jugador acepta flechas Y WASD.
-  _inputMapFor(index) {
-    if (this.numPlayers === 1) {
+  // Teclas de un jugador de esta pantalla. Si va solo acepta flechas Y WASD.
+  _keysFor(P) {
+    if (this.viewers.length === 1) {
       return {
         accel: ["ArrowUp", "KeyW"], brake: ["ArrowDown", "KeyS"],
         left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"],
-        use: ["Space", "ShiftLeft", "ShiftRight"],
+        use: ["Space", "ShiftLeft", "ShiftRight", ...(this.net ? ["KeyF"] : [])],
       };
     }
-    if (index === 0) {
+    if (P.index === 0) {
       return {
         accel: ["ArrowUp"], brake: ["ArrowDown"],
         left: ["ArrowLeft"], right: ["ArrowRight"], use: ["Space"],
@@ -100,6 +74,12 @@ class Race {
       accel: ["KeyW"], brake: ["KeyS"],
       left: ["KeyA"], right: ["KeyD"], use: ["KeyF"],
     };
+  }
+
+  _readKeys(P) {
+    const map = this._keysFor(P), input = {};
+    for (const action of Object.keys(map)) input[action] = this._pressed(map[action]);
+    return input;
   }
 
   // ---------------- Three.js base ----------------
@@ -391,38 +371,21 @@ class Race {
   // te retiene; pero van en distintos carriles, así que se pueden ESQUIVAR.
   _buildRetenes() {
     const tex = this._loadTexture("assets/characters/reten_policia.png");
-
-    const spots = [
-      { u: 0.22, lateral: 0 },
-      { u: 0.40, lateral: -9 },
-      { u: 0.58, lateral: 9 },
-      { u: 0.76, lateral: 0 },
-      { u: 0.90, lateral: -7 },
-    ];
-    this.retenes = [];
     const W = 7, H = W * (772 / 960);   // proporción real de la imagen
-    for (const s of spots) {
-      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
-      const sprite = new THREE.Sprite(mat);
-      sprite.scale.set(W, H, 1);
-      const { x, y, z } = trackPoint(s.u, s.lateral);
+    for (const { x, y, z } of this.sim.retenes) {
+      const sprite = this._sprite(tex, W, H);
       sprite.position.set(x, y + H / 2, z);   // parado sobre el suelo
-      this.scene.add(sprite);
-      this.retenes.push({ u: s.u, lateral: s.lateral, x, z, sprite });
     }
   }
 
-  // Colisión con los policías: si un jugador los toca, lo retienen (igual que
-  // recoger una caja, pero en vez de dar poder, te congela).
-  _updateRetenes(dt) {
-    if (!this.retenes) return;
-    for (const P of this.players) {
-      if (P.reten || P.finished || P.retenCd > 0 || !P.xz) continue;
-      for (const g of this.retenes) {
-        const dx = g.x - P.xz.x, dz = g.z - P.xz.z;
-        if (dx * dx + dz * dz < 20) { this._startReten(P); break; }  // radio ~4.5
-      }
-    }
+  // Imagen plana que siempre mira a la cámara
+  _sprite(map, w, h) {
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false })
+    );
+    sprite.scale.set(w, h, 1);
+    this.scene.add(sprite);
+    return sprite;
   }
 
   // ---------------- Rampas-panel (Mundo 3) ----------------
@@ -836,7 +799,6 @@ class Race {
 
   // level: 0 nada, 1 rojo, 2 rojo+amarillo, 3 verde
   _setStartLights(level) {
-    this._lightsLevel = level;   // recordado para enviarlo a los invitados (online)
     if (!this.lightBulbs) return;
     const states = [
       [false, false, false],
@@ -885,7 +847,7 @@ class Race {
       this._trackSamples = [];
       const N = 260;
       for (let i = 0; i < N; i++) {
-        const p = TRACK_CURVE.getPointAt(i / N);
+        const p = TRACK.curve.getPointAt(i / N);
         this._trackSamples.push({ x: p.x, z: p.z });
       }
     }
@@ -1138,7 +1100,7 @@ class Race {
       b.vel[i * 3 + 2] = Math.sin(th) * Math.sin(ph) * r;
     }
     // no en todos los estallidos, para una cadencia de pólvora más natural
-    if (Math.random() < 0.45 && window.playPolvora) window.playPolvora();
+    if (Math.random() < 0.45) Sound.play("firework");
   }
 
   _updateFireworks(dt) {
@@ -1346,7 +1308,7 @@ class Race {
     let best = Infinity, by = 0;
     const N = 240;
     for (let i = 0; i < N; i++) {
-      const p = TRACK_CURVE.getPointAt(i / N);
+      const p = TRACK.curve.getPointAt(i / N);
       const dx = p.x - x, dz = p.z - z, d = dx * dx + dz * dz;
       if (d < best) { best = d; by = p.y; }
     }
@@ -1440,70 +1402,18 @@ class Race {
   }
 
   // ---------------- Karts (carros de balineras colombianos) ----------------
-  _buildRacers() {
-    const playerIds = this.characterList.map((c) => c.id);
-    // Orden de parrilla (ids de delante hacia atrás). Si el GP no lo pasó,
-    // se arma uno por defecto con los jugadores adelante.
-    let grid = this.gridOrder;
-    if (!grid || !grid.length) {
-      grid = playerIds.concat(
-        CHARACTERS.filter((c) => !playerIds.includes(c.id)).map((c) => c.id)
-      );
+  // Cuelga de cada corredor de la simulación lo que solo importa para dibujarlo.
+  _buildKarts() {
+    for (const r of this.racers) {
+      r.kart = this._makeBalineraKart(r.character);
+      this.scene.add(r.kart.group);
     }
-    // slot de salida por id: fila (de a 2) y lado
-    const slotOf = {};
-    grid.forEach((id, idx) => {
-      const row = Math.floor(idx / 2), col = idx % 2;
-      slotOf[id] = {
-        u: (-(4 + row * 9)) / TRACK_LENGTH,     // escalonados detrás de la meta
-        lateral: col === 0 ? -5.5 : 5.5,
-      };
-    });
-
-    // Jugadores (1 o 2): cada uno con su kart, cámara, mapa de teclas y HUD
-    this.players = this.characterList.map((c, i) => {
-      const kart = this._makeBalineraKart(c);
-      this.scene.add(kart.group);
-      const ps = slotOf[c.id] || { u: -i * 9 / TRACK_LENGTH, lateral: 0 };
-      const camera = new THREE.PerspectiveCamera(72, 1, 0.1, 2000);
-      return {
-        isPlayer: true, index: i, character: c, kart,
-        inputMap: this._inputMapFor(i),
-        u: ps.u, lateral: ps.lateral, speed: 0, heading: 0, lap: 1,
-        steerYaw: 0, wheelSteer: 0, air: null, _lastU: ps.u,
-        heldPower: null, boost: 0, star: 0, slow: 0, shrink: 0,
-        playerSpin: 0, playerSpinAngle: 0, _usePrev: false,
-        finished: false, finishTime: 0, place: 1, shake: 0,
-        camera, camPos: new THREE.Vector3(), camLook: new THREE.Vector3(),
-        xz: null, pos: null, progress: 0,
-      };
-    });
-
-    // Rivales: completan la parrilla hasta FIELD_SIZE corredores en total
-    const rivals = CHARACTERS.filter((c) => !playerIds.includes(c.id))
-      .slice(0, Math.max(0, FIELD_SIZE - this.players.length));
-    this.rivals = rivals.map((c) => {
-      const kart = this._makeBalineraKart(c);
-      this.scene.add(kart.group);
-      const s = slotOf[c.id] || { u: -8 / TRACK_LENGTH, lateral: 0 };
-      return {
-        isPlayer: false,
-        character: c,
-        kart,
-        u: s.u,
-        lateral: s.lateral,
-        laps: 0,
-        speed: 0,
-        skill: 1.1 + Math.random() * 0.22,    // todos más rápidos que el jugador; la carrera es dura
-        phase: Math.random() * Math.PI * 2,
-        wobble: Math.random() * Math.PI * 2,
-        bumpTimer: 0,
-      };
-    });
-
-    // Lista unificada de corredores (jugadores + rivales) con id estable
-    this.racers = this.players.concat(this.rivals);
-    this.racers.forEach((r, i) => { r.rid = i; });
+    for (const P of this.viewers) {
+      P.camera = new THREE.PerspectiveCamera(72, 1, 0.1, 2000);
+      P.camPos = new THREE.Vector3();
+      P.camLook = new THREE.Vector3();
+      P.finishTime = 0;
+    }
   }
 
   // Carro de balinera con el conductor en 3D (ver characters3d.js). Mira a +Z.
@@ -1650,385 +1560,96 @@ class Race {
     }, 128, 64);
   }
 
-  // ---------------- Cajas mágicas (Aguardiente Amarillo) ----------------
-  _buildItemBoxes() {
-    // Textura de la caja (imagen con fondo recortado) en un billboard flotante
-    const tex = this._loadTexture("assets/ui/caja.png");
-
-    // Texturas de los poderes (iconos estilo Mario Kart con fondo recortado)
-    this.powerTex = {};
-    ["verde", "rojo", "azul", "fuego", "arepa", "platano", "turbo", "estrella", "rayo", "blooper"].forEach((id) => {
-      this.powerTex[id] = this._loadTexture(`assets/ui/powers/${id}.png?v=14`);
+  // ---------------- Cajas mágicas (Aguardiente Amarillo) y poderes ----------------
+  _buildSprites() {
+    // Cajas: imagen con fondo recortado en un billboard flotante
+    const box = this._loadTexture("assets/ui/caja.png");
+    this.boxes = this.sim.items.map((item) => {
+      const sprite = this._sprite(box, 3.0, 5.8);   // proporción alta de la cajita
+      sprite.position.set(item.x, item.y + 3.4, item.z);
+      return { item, sprite, bob: Math.random() * Math.PI * 2 };
     });
-    this.items = [];
-    // Filas de 3 cajas en varios tramos de la pista (como en Mario Kart)
-    const spots = [0.12, 0.28, 0.44, 0.60, 0.76, 0.92];
-    const lanes = [-10, 0, 10];
-    for (const u of spots) {
-      for (const lat of lanes) {
-        const mat = new THREE.SpriteMaterial({
-          map: tex, transparent: true, depthWrite: false,
-        });
-        const sprite = new THREE.Sprite(mat);
-        sprite.scale.set(3.0, 5.8, 1); // proporción alta de la cajita
-        const { x, y, z } = trackPoint(u, lat);
-        sprite.position.set(x, y + 3.4, z);
-        this.scene.add(sprite);
-        this.items.push({ sprite, x, y, z, active: true, respawn: 0, bob: Math.random() * Math.PI * 2 });
-      }
+
+    // Lo que vuela o queda en la pista usa el icono de su poder.
+    this.icons = {};
+    for (const p of POWERS) {
+      const icon = p.shot ? p.shot.icon : p.trap ? p.id : null;
+      if (icon) this.icons[icon] = this._loadTexture(`assets/ui/powers/${icon}.png?v=14`);
+    }
+    this.thingSprites = [];
+  }
+
+  _drawBoxes(dt) {
+    for (const b of this.boxes) {
+      b.sprite.visible = b.item.active;
+      if (!b.item.active) continue;
+      b.bob += dt * 3;      // flota y se mece en su sitio
+      b.sprite.position.y = b.item.y + 3.4 + Math.sin(b.bob) * 0.4;
+      b.sprite.material.rotation = Math.sin(b.bob * 0.5) * 0.25;
     }
   }
 
-  _updateItems(dt) {
-    for (const it of this.items) {
-      // respawn tras recogerla
-      if (!it.active) {
-        it.respawn -= dt;
-        if (it.respawn <= 0) { it.active = true; it.sprite.visible = true; }
-        else { it.sprite.visible = false; continue; }
-      }
-      // bob flotante (la caja no se mueve de su punto de la pista)
-      it.bob += dt * 3;
-      it.sprite.position.y = it.y + 3.4 + Math.sin(it.bob) * 0.4;
-      it.sprite.material.rotation = Math.sin(it.bob * 0.5) * 0.25;
-
-      // ¿la toca algún corredor que no lleve poder? (jugadores y rivales)
-      for (const r of this.racers) {
-        if (r.heldPower || !r.xz) continue;
-        const dx = it.x - r.xz.x, dz = it.z - r.xz.z;
-        if (dx * dx + dz * dz < 16) { // radio ~4
-          it.active = false; it.respawn = 4.5; it.sprite.visible = false;
-          if (r.isPlayer) this._givePower(r);
-          else this._giveRivalPower(r);
-          break;
-        }
-      }
+  // Proyectiles y trampas: un sprite por cosa, reutilizando los que ya haya.
+  _drawThings() {
+    const things = this.sim.things(), pool = this.thingSprites;
+    while (pool.length > things.length) {
+      const sprite = pool.pop();
+      this.scene.remove(sprite);
+      sprite.material.dispose();
     }
+    things.forEach((t, i) => {
+      if (!pool[i]) pool[i] = this._sprite(this.icons[t.icon], 2.4, 2.4);
+      const { position, material } = pool[i];
+      position.set(t.x, t.y, t.z);
+      material.map = this.icons[t.icon];
+      material.rotation = t.rot;
+    });
   }
 
-  // Elige un poder al azar y lo pone en la mano del jugador
-  _givePower(P) {
-    const p = POWERS[(Math.random() * POWERS.length) | 0];
-    P.heldPower = p;
-    this._updateItemHUD(P);
-    this._announcePower(p);
-    if (window.playItem) window.playItem();
-  }
-
-  // Da un poder a un rival (pool ofensivo) y programa cuándo lo usará
-  _giveRivalPower(r) {
-    // pool muy ofensivo: abundan los caparazones teledirigidos (rojo/azul)
-    // para castigar a quien va de primero
-    const pool = ["rojo", "rojo", "azul", "azul", "verde", "turbo", "turbo", "fuego", "platano", "blooper"];
-    const id = pool[(Math.random() * pool.length) | 0];
-    r.heldPower = POWERS.find((p) => p.id === id);
-    r.useTimer = 0.4 + Math.random() * 1.2;   // lo usan rápido
-  }
-
-  // Un rival usa su poder
-  _rivalUseItem(r) {
-    const p = r.heldPower;
-    r.heldPower = null;
-    switch (p.id) {
-      case "turbo":   r.boost = Math.max(r.boost || 0, 1.8); break;
-      case "platano": this._dropBananaAt(r.u - 5 / TRACK_LENGTH, r.lateral, r); break;
-      case "blooper": this._castBlooper(r); break;
-      case "verde": case "fuego": case "rojo": case "azul":
-        this._launchShell(p.id, r); break;
-    }
-  }
-
-  _announcePower(p) {
-    this._announce(`${p.emoji} ${p.name}`, p.color);
-  }
-
-  // Aviso genérico en pantalla (reutiliza el cartel de poderes)
-  _announce(text, color) {
-    this._netEmit({ k: "ann", t: text, c: color });   // que los invitados lo vean igual
-    this._showAnnounce(text, color);
-  }
-
-  // Solo pinta el cartel en ESTA pantalla (sin avisar a los invitados)
-  _showAnnounce(text, color) {
-    const el = document.getElementById("powerup-announce");
-    if (!el) return;
-    el.textContent = text;
-    el.style.color = color || "#fff";
-    this._replayAnim(el, "show");
+  // ---------------- Efectos en esta pantalla (ver race-effects.js) ----------------
+  _output() {
+    return {
+      sound: (name) => { if (name) Sound.play(name); },
+      banner: (text, color) => {
+        const el = document.getElementById("powerup-announce");
+        el.textContent = text;
+        el.style.color = color;
+        this._replayAnim(el, "show");
+      },
+      flash: () => this._replayAnim(document.getElementById("flash-overlay"), "flash"),
+      ink: (ms) => {
+        const el = document.getElementById("ink-overlay");
+        el.classList.add("show");
+        clearTimeout(this._inkTimer);
+        this._inkTimer = setTimeout(() => el.classList.remove("show"), ms);
+      },
+      message: (text, who, ms) => this._flashMessage(text, ms, this.players[who]),
+    };
   }
 
   // Reinicia una animación CSS que se dispara con una clase
   _replayAnim(el, cls) {
-    if (!el) return;
     el.classList.remove(cls);
     void el.offsetWidth;   // fuerza el reflow
     el.classList.add(cls);
   }
 
-  // Altura vertical del salto (parábola), 0 si está en el suelo
-  _airHeight(air) {
-    if (!air) return 0;
-    return Math.max(0, air.vy * air.t - 0.5 * air.g * air.t * air.t);
-  }
-
-  // ¿se cruzó el parámetro 'target' al pasar de prev a cur (con wrap 1→0)?
-  _crossedU(prev, cur, target) {
-    if (cur >= prev) return target > prev && target <= cur;
-    return target > prev || target <= cur;   // dio la vuelta
-  }
-
   _updateItemHUD(P) {
-    const h = P.hud && P.hud.item;
-    if (!h) return;
-    if (P.heldPower) {
-      h.box.classList.remove("empty");
-      h.box.classList.add("ready");
-      h.img.src = `assets/ui/powers/${P.heldPower.id}.png?v=14`;
-      h.name.textContent = P.heldPower.name;
-    } else {
-      h.box.classList.add("empty");
-      h.box.classList.remove("ready");
-      h.img.removeAttribute("src");
-      h.name.textContent = "";
-    }
-  }
-
-  // Usa el poder en mano
-  _useItem(P) {
-    const p = P.heldPower;
-    if (!p) return;
-    P.heldPower = null;
-    this._updateItemHUD(P);
-    // Cartel al LANZAR (se ve en el host y, por evento, en los invitados).
-    if (this.net) this._announce("💥 " + p.name, p.color);
-
-    switch (p.id) {
-      case "turbo":    P.boost = Math.max(P.boost, 1.8); P.speed = Math.max(P.speed, MAX_SPEED * 1.15); if (window.playPowerUse) window.playPowerUse(); break;
-      case "estrella": P.star = 7.0; P.boost = Math.max(P.boost, 7.0); if (window.playStar) window.playStar(); break;
-      case "rayo":     this._castLightning(P); break;
-      case "blooper":  this._castBlooper(P); break;
-      case "platano":  this._dropBanana(P); if (window.playPowerUse) window.playPowerUse(); break;
-      case "verde":    this._launchShell("verde", P); break;
-      case "rojo":     this._launchShell("rojo", P); break;
-      case "azul":     this._launchShell("azul", P); break;
-      case "fuego":    this._launchShell("fuego", P); this._launchShell("fuego", P, 4); this._launchShell("fuego", P, -4); break;
-    }
-  }
-
-  // REMPÁLAGO: relámpago en pantalla, trueno + audio del rempálago y encoge/ralentiza a todos menos al lanzador
-  _castLightning(caster) {
-    this._netEmit({ k: "flash" });
-    this._netEmit({ k: "sfx", s: "playThunder" });
-    this._netEmit({ k: "sfx", s: "playRempalago" });
-    this._replayAnim(document.getElementById("flash-overlay"), "flash");
-    if (window.playThunder) window.playThunder();
-    if (window.playRempalago) window.playRempalago();
-    for (const r of this.racers) {
-      if (r === caster) continue;
-      if (r.isPlayer) { r.speed *= 0.5; r.boost = 0; r.slow = Math.max(r.slow || 0, 3.0); r.shrink = Math.max(r.shrink || 0, 6.0); }
-      else { r.shrink = 6.0; r.slow = Math.max(r.slow || 0, 4.0); }
-    }
-    this._showAnnounce("⚡ ¡REMPÁLAGO!", "#f1c40f");
-  }
-
-  // BLOOPER: tinta a quien va delante del lanzador
-  _castBlooper(caster) {
-    const cp = caster.progress ?? 0;
-    for (const r of this.racers) {
-      if (r === caster) continue;
-      const rp = r.progress ?? 0;
-      if (rp <= cp) continue;             // sólo a los que van delante
-      if (r.isPlayer) {
-        r.slow = Math.max(r.slow || 0, 3.0);
-        r.speed *= 0.8;
-        this._inkPlayer(r, 1600);          // tinta en la pantalla de ese jugador
-      } else {
-        r.slow = Math.max(r.slow || 0, 3.0);
-      }
-    }
-    if (caster.isPlayer) {
-      this._inkPlayer(caster, 700);
-      if (window.playPowerUse) window.playPowerUse();
-    }
-  }
-
-  // Muestra el chorro de tinta en la pantalla del jugador dado
-  _inkPlayer(P, ms) {
-    const ink = (P.hud && P.hud.ink) || document.getElementById("ink-overlay");
-    if (!ink) return;
-    ink.classList.add("show");
-    clearTimeout(P._inkTimer);
-    P._inkTimer = setTimeout(() => ink.classList.remove("show"), ms);
-  }
-
-  // PLÁTANO: suelta una trampa detrás del jugador
-  _dropBanana(P) {
-    this._dropBananaAt(P.u - 6 / TRACK_LENGTH, P.lateral, P);
-  }
-
-  _dropBananaAt(u, lateral, owner) {
-    const mat = new THREE.SpriteMaterial({ map: this.powerTex.platano, transparent: true, depthWrite: false });
-    const mesh = new THREE.Sprite(mat);
-    mesh.scale.set(2.4, 2.4, 1);
-    this.scene.add(mesh);
-    this.bananas.push({ mesh, u, lateral, owner, life: 18, arm: 0.5 });
-  }
-
-  // Lanza caparazón / bola de fuego eligiendo el objetivo (owner = jugador o rival)
-  _launchShell(kind, owner, latOffset = 0) {
-    let target = null;
-    if (kind === "rojo") target = this._pickTargetAhead(owner.progress ?? 0, owner);
-    if (kind === "azul") target = this._pickLeader(owner);
-    this._launchShellFrom(kind, owner, target, latOffset);
-  }
-
-  // Lanza un proyectil desde cualquier corredor (owner = objeto jugador o rival)
-  _launchShellFrom(kind, owner, target, latOffset = 0) {
-    const isFire = kind === "fuego";
-    // "Triple arepa de huevo": se lanzan tres arepas (cada proyectil usa la arepa individual).
-    const texId = kind === "fuego" ? "arepa" : kind;
-    const mat = new THREE.SpriteMaterial({ map: this.powerTex[texId], transparent: true, depthWrite: false });
-    const mesh = new THREE.Sprite(mat);
-    mesh.scale.set(2.4, 2.4, 1);
-    this.scene.add(mesh);
-
-    this.projectiles.push({
-      kind, owner, mesh, target,
-      u: owner.u + 2 / TRACK_LENGTH,
-      lateral: owner.lateral + latOffset,
-      speed: MAX_SPEED * (kind === "azul" ? 1.9 : 1.6),
-      life: isFire ? 3.0 : 6.0,
-    });
-    if (isFire) { if (window.playFire) window.playFire(); }
-    else { if (window.playShoot) window.playShoot(); }
-  }
-
-  // El corredor delante más cercano al progreso dado
-  _pickTargetAhead(prog, owner) {
-    let best = null, bestGap = Infinity;
-    for (const r of this.racers) {
-      if (r === owner || !r.xz) continue;
-      const gap = (r.progress ?? 0) - prog;
-      if (gap > 0 && gap < bestGap) { bestGap = gap; best = r; }
-    }
-    return best;
-  }
-
-  _pickLeader(owner) {
-    let best = null, bestProg = -Infinity;
-    for (const r of this.racers) {
-      if (r === owner || !r.xz) continue;
-      const rp = r.progress ?? 0;
-      if (rp > bestProg) { bestProg = rp; best = r; }
-    }
-    return best;
-  }
-
-  _spinOut(r, duration) {
-    r.spin = Math.max(r.spin || 0, duration);
-    r.speed *= 0.2;
-    r.bumpTimer = Math.max(r.bumpTimer || 0, 0.3);
-  }
-
-  // Un corredor recibe un impacto (gira y frena). Jugador invencible con estrella.
-  _hitRacer(r, spinDur) {
-    if (r.isPlayer) return this._hitPlayer(r, spinDur);
-    this._spinOut(r, spinDur);
-    if (window.playBump) window.playBump();
-    return true;
-  }
-
-  // Efecto físico de un impacto. Host e invitado (en su predicción) deben aplicar
-  // EXACTAMENTE lo mismo, o el carro del invitado salta al reconciliar.
-  _applyHit(P, spinDur) {
-    P.speed *= 0.3;
-    P.shake = Math.max(P.shake || 0, 0.35);
-    P.playerSpin = Math.max(P.playerSpin || 0, spinDur);
-  }
-
-  // El jugador recibe un impacto (gira y frena); invencible con estrella
-  _hitPlayer(P, spinDur) {
-    if (P.star > 0) return false;
-    this._applyHit(P, spinDur);
-    if (window.playBump) window.playBump();
-    // ONLINE: avisa YA al invitado golpeado para que SU predicción aplique el
-    // mismo frenazo al instante (sin esperar al snapshot). Así su carro no sigue
-    // de largo a toda velocidad para luego pegar un salto atrás al reconciliar.
-    this._netEmit({ k: "hit", i: P.index, s: spinDur });
-    return true;
-  }
-
-  _updateProjectiles(dt) {
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const p = this.projectiles[i];
-      p.life -= dt;
-
-      // homing: ajusta lateral hacia el objetivo (cualquier corredor)
-      if ((p.kind === "rojo" || p.kind === "azul") && p.target) {
-        const tl = p.target.lateral;
-        if (tl != null) p.lateral += (tl - p.lateral) * Math.min(1, dt * 3);
-      }
-      p.u += (p.speed * dt) / TRACK_LENGTH;
-
-      const { x, y, z } = trackPoint(p.u, p.lateral);
-      p.mesh.position.set(x, y + 1.4, z);
-
-      // las arepas de huevo giran suave en el aire
-      if (p.kind === "fuego") {
-        p.mesh.material.rotation += dt * 4;
-      }
-
-      // colisión: todos menos el dueño
-      let hit = false;
-      for (const r of this.racers) {
-        if (r === p.owner || !r.xz) continue;
-        const dx = r.xz.x - x, dz = r.xz.z - z;
-        if (dx * dx + dz * dz < 9) {
-          if (this._hitRacer(r, p.kind === "azul" ? (r.isPlayer ? 1.4 : 2.0) : (r.isPlayer ? 1.0 : 1.3))) {
-            hit = true;
-            break;
-          }
-        }
-      }
-
-      if (hit || p.life <= 0) {
-        this.scene.remove(p.mesh);
-        this.projectiles.splice(i, 1);
-      }
-    }
-  }
-
-  _updateBananas(dt) {
-    for (let i = this.bananas.length - 1; i >= 0; i--) {
-      const b = this.bananas[i];
-      b.life -= dt;
-      if (b.arm > 0) b.arm -= dt;
-      const { x, y, z } = trackPoint(b.u, b.lateral);
-      b.mesh.position.set(x, y + 1.1, z);
-      b.mesh.material.rotation += dt * 1.5;
-
-      let hit = false;
-      if (b.arm <= 0) { // armado: ya puede golpear (evita reventar al instante)
-        for (const r of this.racers) {
-          if (r === b.owner || !r.xz) continue;
-          const dx = r.xz.x - x, dz = r.xz.z - z;
-          if (dx * dx + dz * dz < 6.25) {
-            if (this._hitRacer(r, 1.0)) { hit = true; break; }
-          }
-        }
-      }
-      if (hit || b.life <= 0) {
-        this.scene.remove(b.mesh);
-        this.bananas.splice(i, 1);
-      }
-    }
+    const h = P.hud.item, power = P.heldPower;
+    if (h.shown === power) return;
+    h.shown = power;
+    h.box.classList.toggle("empty", !power);
+    h.box.classList.toggle("ready", !!power);
+    if (power) h.img.src = `assets/ui/powers/${power.id}.png?v=14`;
+    else h.img.removeAttribute("src");
+    h.name.textContent = power ? power.name : "";
   }
 
   // ---------------- HUD (uno por jugador) ----------------
   _buildHUD() {
     const root = document.getElementById("hud-root");
     root.innerHTML = "";
-    root.classList.toggle("split", this.players.length > 1);
+    root.classList.toggle("split", this.viewers.length > 1);
 
     // límites del minimapa (comunes a todas las vistas)
     const miniPts = minimapPoints();
@@ -2051,19 +1672,19 @@ class Race {
     mctx.stroke();
 
     const total = FIELD_SIZE; // 8 marcos de posición (tantos como corredores en pista)
-    for (const P of this.players) {
+    for (const P of this.viewers) {
       const view = document.createElement("div");
       view.className = "hud-view p" + (P.index + 1);
       view.innerHTML =
         '<div class="hud-positions"></div>' +
-        `<div class="hud-lap">LAP 1/${this.totalLaps}</div>` +
+        `<div class="hud-lap">LAP 1/${this.sim.totalLaps}</div>` +
         '<div class="hud-time">0\'00"00</div>' +
         '<div class="hud-place">1<span>st</span></div>' +
         '<canvas class="hud-minimap" width="180" height="180"></canvas>' +
         '<div class="race-message"></div>' +
         '<div class="hud-item empty"><img class="hud-item-img" alt="" /><span class="hud-item-name"></span></div>' +
         '<div class="hud-reten"><img class="hud-reten-img" src="assets/characters/reten_policia.png" alt="" /><div class="hud-reten-label">RETÉN DE LA PATRIA</div></div>' +
-        (this.players.length > 1 ? `<div class="hud-ptag">P${P.index + 1}</div>` : "");
+        (this.viewers.length > 1 ? `<div class="hud-ptag">P${P.index + 1}</div>` : "");
       root.appendChild(view);
 
       const positions = view.querySelector(".hud-positions");
@@ -2084,43 +1705,43 @@ class Race {
         posSlots, shownLap: null, shownPlace: null,
         minimap: view.querySelector(".hud-minimap"),
         message: view.querySelector(".race-message"),
-        reten: view.querySelector(".hud-reten"),
+        reten: view.querySelector(".hud-reten"), retenShown: false,
         item: {
           box: view.querySelector(".hud-item"),
           img: view.querySelector(".hud-item-img"),
           name: view.querySelector(".hud-item-name"),
+          shown: null,          // el poder que ya está pintado
         },
       };
-      this._updateItemHUD(P);
     }
   }
 
   // Pone el mensaje central ("¡YA!", "¡META!") en la vista de P (o en todas)
   _setMessage(text, P) {
-    const list = P ? [P] : this.players;
-    for (const q of list) if (q.hud && q.hud.message) q.hud.message.textContent = text;
+    for (const q of P ? [P] : this.viewers) if (q.hud) q.hud.message.textContent = text;
+  }
+
+  // Igual, pero se borra solo si nadie puso otro mientras tanto.
+  _flashMessage(text, ms, P) {
+    this._setMessage(text, P);
+    setTimeout(() => {
+      for (const q of P ? [P] : this.viewers) {
+        if (q.hud && q.hud.message.textContent === text) q.hud.message.textContent = "";
+      }
+    }, ms);
   }
 
   // ---------------- Retén de la patria ----------------
-  // Empieza el retén: congela al jugador, guarda la cámara, enseña el overlay
-  // con la policía y lanza el audio. Solo players son humanos (los bots son
-  // rivals), así que cualquier jugador que caiga oye la voz (P1 y P2).
-  _startReten(P) {
-    P.reten = { t: 0, dur: 3.2 };
-    P.speed = 0;
-    P.boost = 0; P.star = 0;
-    if (P.hud && P.hud.reten) P.hud.reten.classList.add("show");
-    this._setMessage("¡RETÉN DE LA PATRIA!", P);
-    if (window.playReten) window.playReten();
-  }
-
-  _endReten(P) {
-    P.reten = null;
-    P.retenCd = 4.0;   // no vuelve a caer en el mismo retén al arrancar
-    if (P.hud && P.hud.reten) P.hud.reten.classList.remove("show");
-    this._setMessage("", P);
-    // El audio ya es corto (~2.3s) y suele terminar solo; no lo cortamos al
-    // salir para no silenciar al otro jugador si él sigue retenido.
+  // Mientras P esté retenido enseña a la policía; al caer, suena su voz.
+  _drawReten(P) {
+    const on = !!P.reten && !this.resultsShown;
+    if (P.hud.retenShown === on) return;
+    P.hud.retenShown = on;
+    P.hud.reten.classList.toggle("show", on);
+    this._setMessage(on ? "¡RETÉN DE LA PATRIA!" : "", P);
+    // El audio es corto y termina solo: no se corta al salir, para no silenciar al
+    // otro jugador si él sigue retenido.
+    if (on) Sound.play("reten");
   }
 
   // Cámara durante el retén: zoom lento hacia el personaje, de frente.
@@ -2141,6 +1762,7 @@ class Race {
 
   // ---------------- Ciclo ----------------
   start() {
+    Race.current = this;
     window.addEventListener("keydown", this._onKeyDown);
     window.addEventListener("keyup", this._onKeyUp);
     this._resizeHandler = () => this.resize();
@@ -2148,18 +1770,11 @@ class Race {
     this.resize();
     this.running = true;
     this.lastTs = performance.now();
-    this._setMessage("");
-    for (const P of this.players) { P.heldPower = null; this._updateItemHUD(P); }
-    // limpia overlays de una carrera anterior
-    document.getElementById("race-results")?.classList.remove("show");
-    document.getElementById("ink-overlay")?.classList.remove("show");
-    document.getElementById("flash-overlay")?.classList.remove("flash");
-    this.phase = "introFront";
-    this.phaseTime = 0;
-    this._placeRacers();
+    this._clearOverlays();
+    this._poseKarts();
     // inicializa la cámara de cada jugador para evitar un salto en el 1er frame
-    for (const P of this.players) {
-      const { pos, look } = this._chaseTarget(P, P.pos.tangent.x, P.pos.tangent.z);
+    for (const P of this.viewers) {
+      const { pos, look } = this._chaseTarget(P);
       P.camPos.copy(pos);
       P.camLook.copy(look);
     }
@@ -2167,16 +1782,22 @@ class Race {
   }
 
   stop() {
+    if (Race.current === this) Race.current = null;
     this.running = false;
-    if (window.stopReten) window.stopReten();
+    clearTimeout(this._inkTimer);
+    Sound.stop("reten");
     window.removeEventListener("keydown", this._onKeyDown);
     window.removeEventListener("keyup", this._onKeyUp);
     window.removeEventListener("resize", this._resizeHandler);
-    document.getElementById("race-results")?.classList.remove("show");
-    document.getElementById("ink-overlay")?.classList.remove("show");
-    document.getElementById("flash-overlay")?.classList.remove("flash");
+    this._clearOverlays();
     this._disposeScene();
-    if (this.renderer) this.renderer.dispose();
+    this.renderer.dispose();
+  }
+
+  _clearOverlays() {
+    document.getElementById("race-results").classList.remove("show");
+    document.getElementById("ink-overlay").classList.remove("show");
+    document.getElementById("flash-overlay").classList.remove("flash");
   }
 
   // Todas las carreras comparten el canvas (y su contexto WebGL): sin esto, la
@@ -2191,7 +1812,7 @@ class Race {
       }
     });
     this.scene.background.dispose();
-    for (const t of Object.values(this.powerTex)) t.dispose();
+    for (const t of Object.values(this.icons)) t.dispose();
   }
 
   resize() {
@@ -2202,390 +1823,41 @@ class Race {
   // Rectángulo (en píxeles) de la vista de un jugador. Pantalla dividida
   // vertical: jugador 1 a la izquierda, jugador 2 a la derecha.
   _viewportFor(index, w, h) {
-    if (this.players.length === 1) return { x: 0, y: 0, w, h };
+    if (this.viewers.length === 1) return { x: 0, y: 0, w, h };
     const half = Math.floor(w / 2);
     if (index === 0) return { x: 0, y: 0, w: half, h };
     return { x: half, y: 0, w: w - half, h };
   }
 
-  // =========================================================================
-  //  NETCODE ONLINE — host autoritativo / invitado "réplica"
-  //  -------------------------------------------------------------------------
-  //  HOST: simula todo (jugadores humanos + rivales IA) y manda "snapshots" con
-  //        la transformada de cada kart ~15/seg. Los jugadores remotos le llegan
-  //        por la red (P.netInput); su propio jugador usa teclado/táctil.
-  //  INVITADO: no simula nada. Cada snapshot coloca los karts (interpolados),
-  //        mueve su cámara y pinta su HUD. Manda su input al host.
-  // =========================================================================
-  // cfg = { role:'host'|'guest', localIndex }
-  setNet(cfg) {
-    this.net = cfg;
-    const full = {
-      accel: ["ArrowUp", "KeyW"], brake: ["ArrowDown", "KeyS"],
-      left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"],
-      use: ["Space", "ShiftLeft", "ShiftRight", "KeyF"],
-    };
-    this.players.forEach((P, i) => {
-      if (i === cfg.localIndex) {
-        P.inputMap = full;              // el jugador local maneja con teclado/táctil
-      } else if (cfg.role === "host") {
-        P.netInput = { accel: false, brake: false, left: false, right: false, use: false };
-      }
-    });
-    // Online = una sola vista (la del jugador local), nunca pantalla dividida.
-    const root = document.getElementById("hud-root");
-    if (root) root.classList.remove("split");
-    this.players.forEach((P, i) => {
-      if (P.hud && P.hud.root && i !== cfg.localIndex) P.hud.root.style.display = "none";
-    });
-    this._lastPh = 0;
-  }
+  // ---------------- Online (lo usa online.js) ----------------
+  // Input del jugador de esta pantalla, para mandárselo al anfitrión.
+  localInput() { return this._readKeys(this.viewers[0]); }
 
-  // Input del jugador local (para que el invitado lo mande al host).
-  netLocalInput() {
-    return this._readInput(this.players[this.net.localIndex]);
-  }
-
-  // El host registra el input de un jugador remoto (por su índice en players).
+  // Anfitrión: lo que está pulsando un jugador remoto.
   setRemoteInput(index, keys) {
-    const P = this.players[index];
-    if (!P || !P.netInput) return;
-    P.netInput.accel = !!keys.accel; P.netInput.brake = !!keys.brake;
-    P.netInput.left = !!keys.left; P.netInput.right = !!keys.right;
-    P.netInput.use = !!keys.use;
+    const input = {};
+    for (const action of Object.keys(NO_INPUT)) input[action] = !!keys[action];
+    this.remoteInputs[index] = input;
   }
 
-  // El host apila un evento de efecto (cartel de poder, destello…) para enviarlo
-  // a los invitados en el próximo snapshot, y que lo vean/oigan igual que el host.
-  _netEmit(ev) {
-    if (this.net && this.net.role === "host") {
-      (this._netEvents || (this._netEvents = [])).push(ev);
-    }
-  }
-
-  // Foto compacta del estado (host -> invitados). Por corredor:
-  //   [x, y, z, rotY, rotZ, escala, progreso]
-  // Por jugador, además de HUD: u/lateral (para reconciliar la predicción del
-  // invitado) y los modificadores activos (turbo, estrella, lentitud, trompo…).
+  // Anfitrión: el estado y lo que ha pasado desde la foto anterior. Cada foto lleva
+  // sus eventos una sola vez: pedirla solo cuando de verdad se vaya a mandar.
   netSnapshot() {
-    const r2 = (n) => Math.round(n * 100) / 100;
-    const r3 = (n) => Math.round(n * 1000) / 1000;
-    const r = this.racers.map((rc) => {
-      const g = rc.kart.group;
-      const prog = rc.isPlayer ? (rc.progress || 0) : ((rc.laps || 0) + (rc.u || 0));
-      const base = [r2(g.position.x), r2(g.position.y), r2(g.position.z),
-              r3(g.rotation.y), r3(g.rotation.z), r2(g.scale.x), r3(prog)];
-      // Si ya cruzó la meta, mandamos su ORDEN de llegada (8º elemento). Así el
-      // invitado congela su puesto en vez de seguir ordenándolo por "progreso"
-      // (que sigue creciendo mientras el carro sigue rodando tras terminar).
-      if (rc.finished) base.push(rc.finishOrder || 0);
-      return base;
-    });
-    // Solo u/lat/l van siempre; el resto se OMITE cuando está en su valor por
-    // defecto (0 / false / null). Así cada snapshot pesa mucho menos en la red
-    // (menos bytes = menos cola en celular). El invitado ya los lee con `|| 0`.
-    const p = this.players.map((P) => {
-      const o = { u: r3(P.u), lat: r2(P.lateral), l: P.lap };
-      if (P.finished) { o.f = 1; o.fo = P.finishOrder || 0; }
-      if (P.heldPower) o.h = P.heldPower.id;
-      if (P.boost) o.bo = r2(P.boost);
-      if (P.star) o.st = r2(P.star);
-      if (P.slow) o.sl = r2(P.slow);
-      if (P.shrink) o.sh = r2(P.shrink);
-      if (P.playerSpin) o.sp = r2(P.playerSpin);
-      if (P.reten) { const rt = r2(Math.max(0, P.reten.dur - P.reten.t)); if (rt > 0) o.rt = rt; }
-      return o;
-    });
-    const ph = this.phase === "racing" ? 1 : (this.phase === "finished" ? 2 : 0);
-    const ev = this._netEvents && this._netEvents.length ? this._netEvents : null;
-    this._netEvents = [];
-    const over = this.players.every((q) => q.finished) ? 1 : 0;
-    // Proyectiles (caparazones, arepas) y plátanos en pista -> [x,y,z, textura]
-    // para que el invitado los VEA (son sprites con la misma powerTex).
-    const fx = [];
-    for (const pr of this.projectiles) {
-      const m = pr.mesh.position;
-      fx.push([r2(m.x), r2(m.y), r2(m.z), pr.kind === "fuego" ? "arepa" : pr.kind]);
-    }
-    for (const bn of this.bananas) {
-      const m = bn.mesh.position;
-      fx.push([r2(m.x), r2(m.y), r2(m.z), "platano"]);
-    }
-    return { t: r2(this.raceTime), ph, lt: this._lightsLevel || 0, r, p, ev,
-             fx: fx.length ? fx : null, over };
+    return { ...snapshotOf(this.sim), ev: this.effects.takeOutbox() };
   }
 
-  // El invitado guarda un BUFFER de snapshots (con su hora de llegada) para
-  // reproducir a los demás corredores con un pequeño retardo fijo (ver
-  // _netGuestUpdate). Procesa los eventos de efecto una sola vez por snapshot.
+  // Invitado: llegó una foto del anfitrión.
   netApply(s) {
-    const now = performance.now();
-    const buf = this._snapBuf || (this._snapBuf = []);
-    buf.push({ r: now, s });
-    // Mantén ~0,6 s de historia (sobra para el buffer de reproducción); descarta
-    // lo más viejo pero deja siempre al menos 2 para poder interpolar.
-    while (buf.length > 2 && now - buf[0].r > 600) buf.shift();
-    if (buf.length > 24) buf.shift();     // tope duro de seguridad
-    if (s.ev) for (const ev of s.ev) this._netPlayEvent(ev);
+    if (!this.replica) return;
+    this.replica.receive(s, performance.now());
+    for (const ev of s.ev) if (ev.k === "hit") this.replica.hit(ev.who, ev.spin);
+    this.effects.receive(s.ev);
   }
 
-  // El invitado reproduce un evento de efecto recibido del host.
-  _netPlayEvent(ev) {
-    if (ev.k === "ann") {
-      this._announce(ev.t, ev.c);
-    } else if (ev.k === "flash") {
-      this._replayAnim(document.getElementById("flash-overlay"), "flash");
-    } else if (ev.k === "sfx" && ev.s && window[ev.s]) {
-      window[ev.s]();
-    } else if (ev.k === "hit") {
-      // El host avisa que ME golpearon: aplico el frenazo a MI predicción local
-      // de inmediato, igual que lo hizo el host. Esto mantiene mi carro pegado a
-      // la posición autoritativa y evita el "salto" al reconciliar.
-      if (this.net && ev.i === this.net.localIndex) {
-        const P = this.players[ev.i];
-        if (P && !(P.star > 0)) this._applyHit(P, ev.s || 1);
-      }
-    }
-  }
+  // Ids en orden (del 1º al último) tal como va la carrera.
+  standings() { return this.sim.standings().map((r) => r.character.id); }
 
-  // Un frame del invitado: PREDICE su propio kart al instante (física local) y
-  // solo interpola a los demás corredores desde los snapshots del host.
-  _netGuestUpdate(dt) {
-    const buf = this._snapBuf;
-    if (!buf || !buf.length) return;
-    const now = performance.now();
-    const newest = buf[buf.length - 1];
-    const b = newest.s;                 // ÚLTIMO estado autoritativo (HUD, reconcile, fase)
-    const s = b;
-    const li = this.net.localIndex;
-    const own = this.players[li];
-    // Predecir solo cuando ya está en carrera y no ha terminado; en intro y tras
-    // la meta, el host manda todo (karts en parrilla / crucero).
-    const predictOwn = s.ph >= 1 && !(s.p[li] && s.p[li].f);
-
-    // ---- BUFFER DE REPRODUCCIÓN para los DEMÁS corredores ----
-    // En vez de "seguir el último snapshot y extrapolar" (que al perder o retrasar
-    // un paquete se ve en CÁMARA LENTA), reproducimos con un retardo fijo: pintamos
-    // el estado de hace DELAY ms, interpolando SIEMPRE entre dos snapshots reales
-    // que lo rodean. Así los rivales van a velocidad CONSTANTE aunque la red llegue
-    // irregular; un snapshot perdido baja el detalle, no frena la escena.
-    const DELAY = 100;                  // ms de retardo (≈2-3 snapshots); invisible en rivales
-    let pt = now - DELAY;
-    if (pt < buf[0].r) pt = buf[0].r;
-    if (pt > newest.r) pt = newest.r;   // sin datos nuevos: se queda en el último (no extrapola)
-    let lo = buf[0], hi = buf[buf.length - 1];
-    for (let k = 0; k < buf.length - 1; k++) {
-      if (buf[k].r <= pt && buf[k + 1].r >= pt) { lo = buf[k]; hi = buf[k + 1]; break; }
-    }
-    const span = Math.max(1, hi.r - lo.r);
-    let alpha = (pt - lo.r) / span;
-    if (alpha < 0) alpha = 0; else if (alpha > 1) alpha = 1;
-    const a = lo.s, bi = hi.s;          // par de snapshots para la interpolación VISUAL
-    const lerp = (x, y) => x + (y - x) * alpha;
-    this.racers.forEach((rc, i) => {
-      if (i === li && predictOwn) return;     // el propio kart se predice aparte
-      const da = (a && a.r[i]) || bi.r[i];
-      const db = bi.r[i]; if (!db) return;
-      const g = rc.kart.group;
-      g.position.set(lerp(da[0], db[0]), lerp(da[1], db[1]), lerp(da[2], db[2]));
-      g.rotation.y = this._lerpAngle(da[3], db[3], alpha);
-      g.rotation.z = lerp(da[4], db[4]);
-      g.scale.setScalar(lerp(da[5], db[5]));
-      rc.xz = { x: g.position.x, z: g.position.z };
-      // Progreso/llegada desde el ÚLTIMO snapshot (la tabla de posiciones va al día,
-      // aunque el carro se dibuje con el pequeño retardo de reproducción).
-      const latest = b.r[i] || db;
-      rc.progress = latest[6];
-      // 8º elemento = orden de llegada: el host dice que este corredor ya terminó.
-      // Con esto _rankOf congela su puesto (no se reordena mientras sigue rodando).
-      if (latest.length > 7) { rc.finished = true; rc.finishOrder = latest[7]; }
-      else { rc.finished = false; rc.finishOrder = 0; }
-      for (const w of rc.kart.wheels) w.rotation.x += 0.25;
-    });
-
-    // ---- HUD / estado de todos los jugadores (vuelta, poder, terminado) ----
-    s.p.forEach((pm, i) => {
-      const P = this.players[i]; if (!P) return;
-      P.lap = pm.l; P.finished = !!pm.f; P.finishOrder = pm.fo || 0;
-      const heldId = pm.h || null;
-      if (((P.heldPower && P.heldPower.id) || null) !== heldId) {
-        P.heldPower = heldId ? POWERS.find((x) => x.id === heldId) : null;
-        this._updateItemHUD(P);
-      }
-    });
-
-    // ---- MI kart: predicción local + reconciliación suave con el host ----
-    if (predictOwn) {
-      const pm = s.p[li];
-      this._applyMods(own, pm);               // turbo/estrella/lentitud/trompo del host
-      this._predicting = true;
-      this._updatePlayer(own, dt);            // física real, respuesta instantánea
-      this._predicting = false;
-      if (own.playerSpin > 0) { own.playerSpin -= dt; own.playerSpinAngle = (own.playerSpinAngle || 0) + dt * 16; }
-      else own.playerSpinAngle = 0;
-      this._reconcile(own, pm, dt);           // corrige deriva (choques, ítems del host)
-      this._placeOne(own);
-    }
-
-    this.raceTime = s.t;
-
-    // ---- RETÉN DE LA PATRIA: audio "Bienvenido a la patria Milagro" + cartel ----
-    // El host congela mi kart (vía el modificador rt); aquí el invitado detecta
-    // cuándo SU carro cae/sale del retén para oír el audio y ver el overlay.
-    const L = this.players[li];
-    const inReten = !!(s.p[li] && s.p[li].rt > 0);
-    if (inReten && !this._retenShown) {
-      this._retenShown = true;
-      if (L.hud && L.hud.reten) L.hud.reten.classList.add("show");
-      this._setMessage("¡RETÉN DE LA PATRIA!", L);
-      if (window.playReten) window.playReten();
-    } else if (!inReten && this._retenShown) {
-      this._retenShown = false;
-      if (L.hud && L.hud.reten) L.hud.reten.classList.remove("show");
-      this._setMessage("", L);
-      if (window.stopReten) window.stopReten();
-    }
-
-    // Semáforo de arranque y "¡YA!" al pasar a carrera.
-    if (s.ph === 0) {
-      if (this.startLights) this.startLights.visible = s.lt > 0;
-      this._setStartLights(s.lt);
-    } else if (this._lastPh === 0 && s.ph >= 1) {
-      if (this.startLights) this.startLights.visible = false;
-      const L = this.players[this.net.localIndex];
-      this._setMessage("¡YA!", L);
-      setTimeout(() => { if (this.running) this._setMessage("", L); }, 700);
-      if (window.startEngine) window.startEngine();
-    }
-    this._lastPh = s.ph;
-
-    // Proyectiles/plátanos del host: interpolados (con el mismo par retardado que
-    // los karts) para que vuelen suaves y acompañen a los corredores.
-    let fxList = bi.fx || [];
-    if (a && a.fx && bi.fx && a.fx.length === bi.fx.length) {
-      fxList = bi.fx.map((d, i) => {
-        const e = a.fx[i];
-        return [lerp(e[0], d[0]), lerp(e[1], d[1]), lerp(e[2], d[2]), d[3]];
-      });
-    }
-    this._syncFxGhosts(fxList);
-    this._netCamera(this.players[this.net.localIndex]);
-    this._updateHUD();
-
-    // Resultados: al cruzar MI meta (o cuando ya terminaron todos).
-    const ownFin = s.p[li] && s.p[li].f;
-    if ((ownFin || s.over) && !this._netOver) {
-      this._netOver = true;
-      this.finished = true;
-      this._showResults();
-    }
-  }
-
-  // Interpolación angular por el camino más corto.
-  _lerpAngle(a, b, k) {
-    const d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
-    return a + d * k;
-  }
-
-  // Cámara de persecución del invitado, derivada solo de la transformada del kart.
-  _netCamera(P) {
-    if (!P) return;
-    // La cámara sigue la dirección de la PISTA (tangente), NO la rotación visual
-    // del kart. Clave durante un trompo: el carro gira en el sitio pero la cámara
-    // se queda detrás, igual que en el host; si no, orbitaría como un remolino.
-    let fx, fz;
-    if (P.pos && P.pos.tangent) { fx = P.pos.tangent.x; fz = P.pos.tangent.z; }
-    else { const ry = P.kart.group.rotation.y; fx = Math.sin(ry); fz = Math.cos(ry); }
-    const { pos: tp, look: tl } = this._chaseTarget(P, fx, fz);
-    if (!P._camInit) { P.camPos.copy(tp); P.camLook.copy(tl); P._camInit = true; }
-    P.camPos.lerp(tp, 0.2); P.camLook.lerp(tl, 0.2);
-    P.camera.position.copy(P.camPos);
-    P.camera.lookAt(P.camLook);
-  }
-
-  // El invitado dibuja los proyectiles/plátanos del host con un pool de sprites
-  // reutilizable (mismas texturas powerTex que usa el host).
-  _syncFxGhosts(list) {
-    const pool = this._fxGhosts || (this._fxGhosts = []);
-    while (pool.length < list.length) {
-      const mat = new THREE.SpriteMaterial({ transparent: true, depthWrite: false });
-      const sp = new THREE.Sprite(mat);
-      sp.scale.set(2.4, 2.4, 1);
-      this.scene.add(sp);
-      pool.push(sp);
-    }
-    while (pool.length > list.length) {
-      const sp = pool.pop();
-      this.scene.remove(sp);
-    }
-    list.forEach((d, i) => {
-      const sp = pool[i];
-      const tex = this.powerTex && this.powerTex[d[3]];
-      if (tex && sp.material.map !== tex) { sp.material.map = tex; sp.material.needsUpdate = true; }
-      sp.position.set(d[0], d[1], d[2]);
-      sp.visible = true;
-    });
-  }
-
-  // Aplica al propio kart los modificadores que decide el host (el invitado no
-  // los calcula: los recibe y su predicción los respeta).
-  _applyMods(P, pm) {
-    if (!pm) return;
-    P.boost = pm.bo || 0; P.star = pm.st || 0; P.slow = pm.sl || 0; P.shrink = pm.sh || 0;
-    P.playerSpin = pm.sp || 0;
-    // Retén de la patria: el host dicta el tiempo restante; congela la predicción.
-    if (pm.rt > 0) { if (!P.reten) P.reten = { t: 0, dur: pm.rt }; else { P.reten.dur = pm.rt; P.reten.t = 0; } }
-    else P.reten = null;
-  }
-
-  // Reconcilia suavemente el kart predicho hacia la posición autoritativa del
-  // host (en u/lateral). Normalmente es un ajuste mínimo; tras un choque o un
-  // ítem del host, converge en unos frames (sin saltos bruscos).
-  _reconcile(P, pm, dt) {
-    if (!pm || pm.u == null) return;
-    P.lap = pm.l;   // la vuelta la cuenta el host (autoritativo)
-    const k = Math.min(1, (dt || 0.016) * 5);            // ~0.2 s de acercamiento suave
-    let du = pm.u - P.u;
-    if (du > 0.5) du -= 1; else if (du < -0.5) du += 1;   // vuelta (wrap, camino corto)
-    // ZONA MUERTA: bajo este umbral la diferencia es solo el retraso normal de la
-    // red (el host va un poco atrás). Corregirla produce TIRONES, así que la
-    // ignoramos y dejamos que mande la predicción local (suave). Solo corregimos
-    // desincronizaciones grandes: un choque fuerte, un retén, un teletransporte.
-    // (No re-normalizamos u a [0,1): el host usa la misma convención; trackFrame
-    //  ya hace el módulo, y la parrilla está en u negativa detrás de la meta.)
-    const adu = Math.abs(du);
-    if (adu > 0.25) P.u += du;                 // teletransporte/desync enorme: iguala ya
-    else if (adu > 0.05) P.u += du * k;        // desfase real (golpe/ítem): GLIDE, sin salto
-    const dlat = pm.lat - P.lateral;
-    const adl = Math.abs(dlat);
-    if (adl > 8) P.lateral += dlat;            // empujón lateral enorme: iguala
-    else if (adl > 3) P.lateral += dlat * k;   // empujón lateral fuerte: suave
-  }
-
-  // Coloca el kart de UN jugador desde su u/lateral. La usan _placeRacers y la
-  // predicción del invitado (así host e invitado lo ponen exactamente igual).
-  _placeOne(P) {
-    const WALL = ROAD_HALF + 1.2;
-    P.lateral = Math.max(-WALL, Math.min(WALL, P.lateral));
-    const { f: pf, x: px, y: py, z: pz } = trackPoint(P.u, P.lateral);
-    P.kart.group.position.set(px, py + this._airHeight(P.air), pz);
-    const yaw = Math.atan2(pf.tangent.x, pf.tangent.z);
-    // trompo al recibir un impacto + giro del volante (yaw) para que se sienta carro
-    P.kart.group.rotation.y = yaw + (P.steerYaw || 0) + (P.playerSpin > 0 ? (P.playerSpinAngle || 0) : 0);
-    P.kart.group.rotation.z = P.heading;   // banqueo hacia el lado del giro
-    // destello de la superestrella (invencible) o encogido por rempálago
-    let scl = P.star > 0 ? 1 + Math.abs(Math.sin(this.raceTime * 20)) * 0.12 : 1;
-    if (P.shrink > 0) scl *= 0.5;
-    P.kart.group.scale.setScalar(scl);
-    P.kart.wheels.forEach((w, i) => {
-      w.rotation.x += P.speed * 0.03;
-      if (i < 2) w.rotation.y = P.wheelSteer || 0;   // ruedas delanteras giran
-    });
-    P.pos = pf;
-    P.xz = { x: px, z: pz };
-    P.progress = (P.lap - 1) + P.u;
-  }
-
+  // ---------------- Cada frame ----------------
   _loop(ts) {
     if (!this.running) return;
     const dt = Math.min(0.05, (ts - this.lastTs) / 1000);
@@ -2593,22 +1865,8 @@ class Race {
     this.update(dt);
 
     const renderer = this.renderer;
-
-    // Online: una sola vista a pantalla completa (la del jugador local).
-    if (this.net) {
-      const P = this.players[this.net.localIndex];
-      const W = window.innerWidth, H = window.innerHeight;
-      renderer.setScissorTest(false);
-      renderer.setViewport(0, 0, W, H);
-      P.camera.aspect = W / H;
-      P.camera.updateProjectionMatrix();
-      renderer.render(this.scene, P.camera);
-      requestAnimationFrame(this._loop);
-      return;
-    }
-
-    renderer.setScissorTest(this.players.length > 1);
-    for (const P of this.players) {
+    renderer.setScissorTest(this.viewers.length > 1);
+    for (const P of this.viewers) {
       const vp = this._viewportFor(P.index, window.innerWidth, window.innerHeight);
       renderer.setViewport(vp.x, vp.y, vp.w, vp.h);
       renderer.setScissor(vp.x, vp.y, vp.w, vp.h);
@@ -2621,69 +1879,89 @@ class Race {
   }
 
   update(dt) {
-    // Invitado online: no simula; solo refleja el estado que manda el host.
-    if (this.net && this.net.role === "guest") { this._netGuestUpdate(dt); return; }
+    const sim = this.sim;
+    // toma de la intro que toca en este frame (el paso puede cambiar de fase)
+    const shot = { phase: sim.phase, t: sim.phaseTime + dt };
 
-    this.phaseTime += dt;
-
-    if (this.phase !== "racing" && this.phase !== "finished") {
-      this._updateIntro(dt);
-      this._placeRacers();
-      this._updateFireworks(dt);
-      this._updateHUD();
-      return;
+    if (this.replica) {
+      this.replica.step(dt, performance.now(), this.localInput());
+    } else {
+      sim.step(dt, this.players.map((P) =>
+        this.viewers.includes(P) ? this._readKeys(P) : this.remoteInputs[P.index]));
     }
 
-    if (!this.finished) this.raceTime += dt;
-
-    for (const P of this.players) {
-      if (!P.finished) {
-        this._updatePlayer(P, dt);
-        // usar el poder en mano, detectando el flanco de pulsación
-        const useKey = this._readInput(P).use;
-        if (useKey && !P._usePrev) this._useItem(P);
-        P._usePrev = useKey;
-      } else {
-        this._coastPlayer(P, dt);   // tras la meta el jugador sigue rodando
-      }
-      // temporizadores de estado del jugador
-      if (P.boost > 0) P.boost -= dt;
-      if (P.star > 0) P.star -= dt;
-      if (P.slow > 0) P.slow -= dt;
-      if (P.shrink > 0) P.shrink -= dt;
-      if (P.playerSpin > 0) { P.playerSpin -= dt; P.playerSpinAngle = (P.playerSpinAngle || 0) + dt * 16; }
-      else P.playerSpinAngle = 0;
-      if (P.shake > 0) P.shake = Math.max(0, P.shake - dt * 3);
-    }
-
-    // sonido del motor según la velocidad del jugador 1
-    if (window.setEngineLevel) window.setEngineLevel(this.players[0].speed / MAX_SPEED);
-
-    this._updateRivals(dt);
-    if (!this.finished) this._updateAggression(dt);
-    this._placeRacers();
-    this._updateRetenes(dt);
-    this._updateItems(dt);
-    this._updateProjectiles(dt);
-    this._updateBananas(dt);
+    const events = sim.takeEvents();
+    this._poseKarts();
+    this._drawBoxes(dt);
+    this._drawThings();
+    this._drawStartLights();
     this._updateFireworks(dt);
-    this._handleCollisions();
+    this.effects.emit(events);
 
-    for (const P of this.players) {
-      if (P.finished) { P.finishTime += dt; this._updateFinishCamera(P); }
-      else if (P.reten) this._updateRetenCamera(P);
-      else this._updateCamera(P, 0.14);
+    if (sim.racing) {
+      if (!this._started) this._go();
+      Sound.engine(this.viewers[0].speed / MAX_SPEED);
+    }
+    for (const P of this.viewers) {
+      this._drawReten(P);
+      this._updateItemHUD(P);
+      this._aimCamera(P, shot, dt);
     }
     this._updateHUD();
+    this._maybeShowResults(events);
   }
 
-  // Tras cruzar la meta: el kart sigue en marcha (crucero) y se centra
-  _coastPlayer(P, dt) {
-    P.speed += (MAX_SPEED * 0.72 - P.speed) * Math.min(1, dt * 0.8);
-    P.lateral += (0 - P.lateral) * Math.min(1, dt * 1.5);
-    P.heading += (0 - P.heading) * Math.min(1, dt * 6);
-    P.u += (P.speed * dt) / TRACK_LENGTH;
-    if (P.u >= 1) P.u -= 1;
+  _poseKarts() {
+    for (const { kart, pose, speed, wheelSteer } of this.racers) {
+      kart.group.position.set(pose.x, pose.y, pose.z);
+      kart.group.rotation.y = pose.yaw;
+      kart.group.rotation.z = pose.roll;
+      kart.group.scale.setScalar(pose.scale);
+      kart.wheels.forEach((w, i) => {
+        w.rotation.x += speed * 0.03;
+        if (i < 2) w.rotation.y = wheelSteer;   // ruedas delanteras giran
+      });
+    }
+  }
+
+  // Se puso el semáforo en verde.
+  _go() {
+    this._started = true;
+    Sound.play("raceStart");
+    this._flashMessage("¡YA!", 700);
+    setTimeout(() => { this.startLights.visible = false; }, 500);
+  }
+
+  _drawStartLights() {
+    const { lights } = this.sim;
+    if (this._started || lights === this._lightsShown) return;
+    this._lightsShown = lights;
+    this.startLights.visible = lights > 0;
+    this._setStartLights(lights);
+  }
+
+  _aimCamera(P, shot, dt) {
+    // El invitado no sabe en qué toma va la intro: la ve desde atrás. Y sin temblor,
+    // que sobre un kart predicho se nota demasiado.
+    if (this.replica) { this._chase(P, 0.2, 0); return; }
+    if (shot.phase === "introFront") this._introFrontCam(P, shot.t);
+    else if (shot.phase === "introBack") this._introBackCam(P, shot.t);
+    else if (P.finished) { P.finishTime += dt; this._updateFinishCamera(P); }
+    else if (P.reten) this._updateRetenCamera(P);
+    else this._chase(P, 0.14, P.shake);
+    if (shot.phase === "lights" && P === this.viewers[0]) this._billboardLights();
+  }
+
+  // En local salen cuando cruzan TODOS los humanos. Online, cada quien ve los suyos
+  // al cruzar SU meta y la carrera sigue para los demás.
+  _maybeShowResults(events) {
+    if (this.resultsShown) return;
+    const done = this.net ? this.viewers[0].finished || this.sim.phase === "finished"
+      : this.sim.phase === "finished";
+    if (!done) return;
+    // el orden del instante en que cruzó, no el de un frame después
+    const last = events.filter((e) => e.k === "finish").pop();
+    this._showResults(last ? last.order : this.standings());
   }
 
   // Cámara de resultados: orbita alrededor del kart mostrando todos los ángulos
@@ -2699,154 +1977,38 @@ class Race {
     P.camera.lookAt(px, py + 2.2, pz);
   }
 
-  // Panel de resultados finales
-  _showResults() {
-    const panel = document.getElementById("race-results");
-    if (!panel) return;
-    // por si alguien terminó dentro de un retén: corta audio y overlay
-    if (window.stopReten) window.stopReten();
-    for (const P of this.players) {
-      P.reten = null;
-      if (P.hud && P.hud.reten) P.hud.reten.classList.remove("show");
-    }
-    // Orden final combinando jugadores y rivales por progreso.
-    // Los jugadores que terminaron cuentan como vueltas completas; se ordenan
-    // entre sí por el orden en que cruzaron (finishOrder).
-    const ranking = this.racers
-      .map((r) => ({ r, progress: this._rankOf(r) }))
-      .sort((a, b) => b.progress - a.progress);
+  // Panel de resultados. order: ids del 1º al último.
+  _showResults(order) {
+    this.resultsShown = true;
+    Sound.stop("reten");       // por si alguien terminó dentro de un retén
+    const placeOf = (P) => order.indexOf(P.character.id) + 1;
 
     const listEl = document.getElementById("results-list");
     listEl.innerHTML = "";
-    ranking.forEach((e, i) => {
-      const me = e.r.isPlayer;
+    order.forEach((id, i) => {
+      const { character: c, isPlayer, index } = this.racers.find((r) => r.character.id === id);
+      const tag = isPlayer && this.players.length > 1 ? ` <b>P${index + 1}</b>` : "";
       const row = document.createElement("div");
-      row.className = "results-row" + (me ? " me" : "");
-      const face = e.r.character.photo;
-      const name = e.r.character.name;
-      const tag = me && this.players.length > 1 ? ` <b>P${e.r.index + 1}</b>` : "";
-      row.innerHTML = `<span class="rr-pos">${i + 1}º</span><img src="${face}" /><span>${name}${tag}</span>`;
+      row.className = "results-row" + (isPlayer ? " me" : "");
+      row.innerHTML = `<span class="rr-pos">${i + 1}º</span><img src="${c.photo}" /><span>${c.name}${tag}</span>`;
       listEl.appendChild(row);
-      if (me) e.r.place = i + 1;
     });
-    const placeEl = document.getElementById("results-place");
-    placeEl.textContent = this.players.length > 1
-      ? this.players.map((P) => `P${P.index + 1}: ${P.place}º`).join("   ")
-      : `${this.players[0].place}º LUGAR`;
-    // Online: una sola vista -> muestra TU puesto y el aviso del campeonato.
-    if (this.net) {
-      const li = this.net.localIndex;
-      placeEl.textContent = `${this.players[li].place}º LUGAR`;
-    }
-    // Siempre se escribe: el panel es el mismo para carreras online y locales.
-    const hint = panel.querySelector(".results-hint");
-    if (hint) hint.textContent = !this.net ? "ENTER / ESC para volver"
+    document.getElementById("results-place").textContent = this.viewers.length > 1
+      ? this.viewers.map((P) => `P${P.index + 1}: ${placeOf(P)}º`).join("   ")
+      : `${placeOf(this.viewers[0])}º LUGAR`;
+    const panel = document.getElementById("race-results");
+    panel.querySelector(".results-hint").textContent = !this.net ? "ENTER / ESC para volver"
       : this.net.role === "host" ? "A / ENTER: clasificación" : "Esperando al anfitrión…";
     panel.classList.add("show");
 
-    // Orden final (para el acumulado del Grand Prix)
-    this.finalOrder = ranking.map((e) => ({
-      id: e.r.character.id, name: e.r.character.name,
-      photo: e.r.character.photo, isPlayer: !!e.r.isPlayer,
-    }));
-    if (this.onFinish) this.onFinish(this.finalOrder, this.players[0].place);
+    if (this.onFinish) this.onFinish(order);
   }
 
-  // Colisiones arcade: "pum" al golpear (un solo impulso), se separan y frenan.
-  // Unificado: todos contra todos (jugador↔jugador, jugador↔rival, rival↔rival).
-  _handleCollisions() {
-    const R = 3.2;            // radio de choque entre carros
-    const rs = this.racers;
-    for (let i = 0; i < rs.length; i++) {
-      for (let j = i + 1; j < rs.length; j++) {
-        const a = rs[i], b = rs[j];
-        if (!a.xz || !b.xz) continue;
-        const dx = b.xz.x - a.xz.x, dz = b.xz.z - a.xz.z;
-        const d = Math.hypot(dx, dz);
-        const key = i + "-" + j;
-        if (d > 0.001 && d < R) {
-          const overlap = R - d;
-          const dir = Math.sign(a.lateral - b.lateral) || (i % 2 ? 1 : -1);
-          a.lateral += dir * overlap * 0.5;
-          b.lateral -= dir * overlap * 0.5;
-          if (!this._contacts.has(key)) {          // instante del golpe
-            this._contacts.add(key);
-            this._onBump(a, b);
-          }
-        } else {
-          this._contacts.delete(key);
-        }
-      }
-    }
-  }
-
-  // Resuelve un choque recién iniciado entre dos corredores
-  _onBump(a, b) {
-    const aStar = a.isPlayer && a.star > 0;
-    const bStar = b.isPlayer && b.star > 0;
-    const involvesPlayer = a.isPlayer || b.isPlayer;
-    if (aStar && !bStar) { this._bumpVictim(b); this._bumpShake(a); }
-    else if (bStar && !aStar) { this._bumpVictim(a); this._bumpShake(b); }
-    else {
-      // choque normal: ambos frenan
-      this._bumpSlow(a); this._bumpSlow(b);
-      this._bumpShake(a); this._bumpShake(b);
-    }
-    if (involvesPlayer) {
-      if (window.playBump) window.playBump();
-      if (window.playCrash) window.playCrash(0);
-    }
-  }
-
-  _bumpSlow(r) {
-    if (r.isPlayer) r.speed *= 0.5;
-    else { r.speed *= 0.6; r.bumpTimer = 0.4; }
-  }
-  _bumpVictim(r) {               // golpeado por una estrella: sale girando
-    if (r.isPlayer) this._hitPlayer(r, 1.2);
-    else this._spinOut(r, 1.4);
-  }
-  _bumpShake(r) { if (r.isPlayer) r.shake = Math.max(r.shake || 0, 0.12); }
-
-  _updateIntro(dt) {
-    this._placeRacers();            // karts quietos en la parrilla
-
-    if (this.phase === "introFront") {
-      for (const P of this.players) this._introFrontCam(P);
-      this.startLights.visible = false;
-      this._setMessage("");
-      if (this.phaseTime >= this.INTRO_FRONT) { this.phase = "introBack"; this.phaseTime = 0; }
-
-    } else if (this.phase === "introBack") {
-      for (const P of this.players) this._introBackCam(P);
-      if (this.phaseTime >= this.INTRO_BACK) {
-        this.phase = "lights"; this.phaseTime = 0;
-        this.startLights.visible = true;
-      }
-
-    } else if (this.phase === "lights") {
-      // SEMÁFORO flotante: rojo -> amarillo -> verde
-      for (const P of this.players) this._updateCamera(P, 0.14);  // ya en posición de juego
-      this._billboardLights();
-      const step = Math.floor(this.phaseTime / this.LIGHT_STEP);
-      if (step === 0) this._setStartLights(1);        // rojo
-      else if (step === 1) this._setStartLights(2);   // rojo + amarillo
-      else {
-        this._setStartLights(3);                       // verde -> ¡arranca!
-        this.phase = "racing";
-        if (window.playRaceStart) window.playRaceStart();  // audio de arranque
-        if (window.startEngine) window.startEngine();       // motor de los carros
-        this._setMessage("¡YA!");
-        setTimeout(() => { if (!this.finished) this._setMessage(""); }, 700);
-        setTimeout(() => { if (this.startLights) this.startLights.visible = false; }, 500);
-      }
-    }
-  }
-
+  // ---------------- Cámaras ----------------
   // TOMA DE FRENTE: cámara delante del kart, mirándolo, con paneo lento
-  _introFrontCam(P) {
+  _introFrontCam(P, time) {
     const f = P.pos; const g = P.kart.group.position;
-    const t = this.phaseTime / this.INTRO_FRONT;
+    const t = time / INTRO_FRONT;
     const ang = -0.9 + t * 1.8;   // orbita suave por el frente
     const dist = 12;
     P.camera.position.set(
@@ -2858,9 +2020,9 @@ class Race {
   }
 
   // TOMA DE ATRÁS: cámara baja detrás que sube a la posición de juego
-  _introBackCam(P) {
+  _introBackCam(P, time) {
     const f = P.pos; const g = P.kart.group.position;
-    const t = Math.min(1, this.phaseTime / this.INTRO_BACK);
+    const t = Math.min(1, time / INTRO_BACK);
     const back = 7 + t * 4, height = 2 + t * 4;
     P.camera.position.set(g.x - f.tangent.x * back, g.y + height, g.z - f.tangent.z * back);
     P.camera.lookAt(g.x + f.tangent.x * 6, g.y + 2.2, g.z + f.tangent.z * 6);
@@ -2869,289 +2031,57 @@ class Race {
   }
 
   _billboardLights() {
-    if (!this.startLights) return;
-    const cam = this.players[0].camera;
+    const cam = this.viewers[0].camera;
     this.startLights.rotation.y = Math.atan2(
       cam.position.x - this.startLights.position.x,
       cam.position.z - this.startLights.position.z
     );
   }
 
-  _updatePlayer(P, dt) {
-    // RETÉN DE LA PATRIA: si está retenido, se queda quieto mientras suena el
-    // audio del policía y la cámara hace zoom. Se libera al terminar.
-    if (P.reten) {
-      P.reten.t += dt;
-      P.speed = 0;
-      if (P.reten.t >= P.reten.dur) this._endReten(P);
-      return;
-    }
-    if (P.retenCd > 0) P.retenCd -= dt;
-
-    const inp = this._readInput(P);
-    const accel = inp.accel, brake = inp.brake, left = inp.left, right = inp.right;
-    const boosting = P.boost > 0 || P.star > 0;
-    let maxSpeed = MAX_SPEED;
-    if (boosting) maxSpeed = MAX_SPEED * 1.5;
-    if (P.slow > 0) maxSpeed *= 0.5;   // rempálago / bandeja paisa de otro jugador
-
-    if (boosting) P.speed += ACCEL * 1.6 * dt;
-    else if (accel) P.speed += ACCEL * dt;
-    else if (brake) P.speed -= BRAKE * dt;
-    else P.speed -= ACCEL * 0.45 * dt;
-    P.speed = Math.max(0, Math.min(maxSpeed, P.speed));
-
-    const speedPct = P.speed / MAX_SPEED;
-    let steerInput = 0;
-    if (left) steerInput -= 1;
-    if (right) steerInput += 1;
-    P.lateral += steerInput * STEER * speedPct * dt;
-
-    // fuerza centrífuga hacia afuera en las curvas (suave y escalada por dt,
-    // para que el volante siempre domine y no te empuje a un lado solo)
-    const f0 = trackFrame(P.u);
-    const f1 = trackFrame(P.u + 0.004);
-    const curveAmt = f1.tangent.clone().sub(f0.tangent).dot(f0.normal);
-    P.lateral += curveAmt * CENTRIFUGAL * speedPct * dt;
-
-    // MURO SÓLIDO: el kart no se pasa de la pista; roza y frena contra la valla
-    const LIMIT = ROAD_HALF + 1.5;
-    if (P.lateral > LIMIT || P.lateral < -LIMIT) {
-      P.lateral = Math.max(-LIMIT, Math.min(LIMIT, P.lateral));
-      if (P.speed > MAX_SPEED * 0.35) { P.speed *= 0.97; P.shake = Math.max(P.shake, 0.06); }
-    }
-    // inclinación del cuerpo (lean) hacia la curva, más marcada.
-    // Nota: signo invertido para que el banqueo y el ángulo coincidan con el
-    // sentido real del giro (izquierda = se angula a la izquierda en pantalla).
-    P.heading += ((-steerInput * 0.5 * speedPct) - P.heading) * Math.min(1, dt * 8);
-
-    // GIRO VISUAL (yaw): el kart se angula al volante, como un carro de verdad
-    const targetYaw = -steerInput * 0.58 * (0.35 + 0.65 * speedPct);
-    P.steerYaw = (P.steerYaw || 0) + (targetYaw - (P.steerYaw || 0)) * Math.min(1, dt * 8);
-    // ruedas delanteras giran con el volante
-    P.wheelSteer = (P.wheelSteer || 0) + (-steerInput * 0.55 - (P.wheelSteer || 0)) * Math.min(1, dt * 12);
-
-    // ----- RAMPAS-PANEL: al cruzar una rampa, SALTO PEQUEÑO + impulso -----
-    if (P.air) {
-      P.air.t += dt;
-      if (P.air.t >= P.air.dur) {             // aterriza
-        P.air = null;
-        P.shake = Math.max(P.shake, 0.08);
-      }
-    }
-    const ramps = this.world.features && this.world.features.ramps;
-    if (ramps && !P.air) {
-      const prevU = P._lastU ?? P.u;
-      const nextU = P.u + (P.speed * dt) / TRACK_LENGTH;
-      for (const ru of ramps) {
-        if (this._crossedU(prevU, nextU, ru) && P.speed > MAX_SPEED * 0.3) {
-          // SOLO un saltito: parábola corta, sin turbo ni aceleración extra
-          const vy = 12, g = 42;                    // salto pequeño y visible (~1.7 de alto)
-          P.air = { t: 0, dur: (2 * vy) / g, vy, g };
-          if (window.playPowerUse) window.playPowerUse();
-          break;
-        }
-      }
-    }
-    P._lastU = P.u;
-
-    P.u += (P.speed * dt) / TRACK_LENGTH;
-    if (P.u >= 1) {
-      P.u -= 1;
-      // El invitado prediciendo su kart NO cuenta vueltas ni cruza meta: eso lo
-      // decide el host (autoritativo) y llega por snapshot.
-      if (this._predicting) { P._lastU = P.u; return; }
-      P.lap += 1;
-      if (P.lap > this.totalLaps) {
-        P.finished = true;
-        P.lap = this.totalLaps;
-        P.finishTime = 0;
-        P.finishOrder = ++this._finishSeq;
-        this._setMessage("¡META!", P);
-        setTimeout(() => { if (P.finished) this._setMessage("", P); }, 1200);
-        if (this.net) {
-          // Online: cada quien ve sus resultados al cruzar SU meta; el host
-          // sigue simulando para los que aún corren (no detiene la partida).
-          if (P === this.players[this.net.localIndex] && !this._resultsShown) {
-            this._resultsShown = true;
-            this._showResults();
-          }
-        } else if (this.players.every((q) => q.finished)) {
-          // Offline: los resultados salen cuando TODOS los humanos cruzaron.
-          this.finished = true;
-          this.phase = "finished";
-          this._showResults();
-        }
-      }
-    }
-  }
-
-  _updateRivals(dt) {
-    // referencia de "goma elástica": el humano que va más adelante
-    const playerProg = Math.max(...this.players.map((P) => (P.lap - 1) + P.u));
-    for (const r of this.rivals) {
-      // velocidad objetivo = más alta que el jugador, pero frenando en curvas
-      const f0 = trackFrame(r.u);
-      const f1 = trackFrame(r.u + 0.004);
-      const curve = Math.abs(f1.tangent.clone().sub(f0.tangent).dot(f0.normal));
-      const curveSlow = Math.max(0.92, 1 - curve * 4); // casi no frenan en curva
-      let target = MAX_SPEED * r.skill * curveSlow;
-
-      // "goma elástica": el rival que va detrás del jugador acelera para
-      // alcanzarlo; el que va muy adelante se modera. Carrera siempre peleada.
-      const behind = playerProg - (r.progress ?? (r.laps + r.u));
-      const rubber = 1 + Math.max(-0.10, Math.min(0.40, behind * 0.9));
-      target *= rubber;
-      if (r.bumpTimer > 0) { r.bumpTimer -= dt; target *= 0.45; }
-      // efectos de poderes
-      if (r.spin > 0)   { r.spin -= dt;   target *= 0.15; r.spinAngle = (r.spinAngle || 0) + dt * 14; }
-      if (r.slow > 0)   { r.slow -= dt;   target *= 0.5; }
-      if (r.shrink > 0) { r.shrink -= dt; target *= 0.75; }
-      if (r.boost > 0)  { r.boost -= dt;  target *= 1.45; }
-
-      // acelera/frena hacia el objetivo (misma dinámica que el jugador)
-      if (r.speed < target) r.speed = Math.min(target, r.speed + ACCEL * dt);
-      else r.speed = Math.max(target, r.speed - BRAKE * 0.6 * dt);
-
-      // salto pequeño en rampas-panel (cosmético para el rival)
-      const ramps = this.world.features && this.world.features.ramps;
-      if (r.air) {
-        r.air.t += dt;
-        if (r.air.t >= r.air.dur) r.air = null;
-      } else if (ramps) {
-        const nextU = r.u + (r.speed * dt) / TRACK_LENGTH;
-        for (const ru of ramps) {
-          if (this._crossedU(r._lastU ?? r.u, nextU, ru) && r.speed > MAX_SPEED * 0.3) {
-            r.air = { t: 0, dur: (2 * 10) / 44, vy: 10, g: 44 };
-            break;
-          }
-        }
-      }
-      r._lastU = r.u;
-
-      // IA de línea: busca una trazada suave con leve vaivén
-      r.wobble += dt * 0.7;
-      const targetLat = Math.sin(r.wobble + r.phase) * 4.5;
-      r.lateral += (targetLat - r.lateral) * Math.min(1, dt * 1.8);
-      r.lateral = Math.max(-ROAD_HALF + 2, Math.min(ROAD_HALF - 2, r.lateral));
-      // giro visual del rival hacia su trazada
-      const rTarget = Math.max(-0.4, Math.min(0.4, (targetLat - r.lateral) * 0.1));
-      r.steerYaw = (r.steerYaw || 0) + (rTarget - (r.steerYaw || 0)) * Math.min(1, dt * 5);
-
-      r.u += (r.speed * dt) / TRACK_LENGTH;
-      if (r.u >= 1) {
-        r.u -= 1; r.laps += 1;
-        if (!r.finished && r.laps >= this.totalLaps) {
-          r.finished = true; r.finishOrder = ++this._finishSeq;
-        }
-      }
-      r.progress = r.laps + r.u;
-
-      // el rival usa su poder cuando vence su temporizador
-      if (r.heldPower) {
-        r.useTimer -= dt;
-        if (r.useTimer <= 0) this._rivalUseItem(r);
-      }
-    }
-  }
-
-  // Al que va de PRIMERO siempre le tiran durísimo: cada pocos segundos un
-  // rival que va detrás del líder le lanza un caparazón teledirigido.
-  _updateAggression(dt) {
-    this._aggroTimer = (this._aggroTimer ?? 2.0) - dt;
-    if (this._aggroTimer > 0) return;
-    this._aggroTimer = 1.8 + Math.random() * 1.8;   // ataque al líder cada ~2-4s
-
-    // ¿quién va de primero? (cualquier corredor, humano o rival)
-    let leader = null, leaderProg = -Infinity;
-    for (const r of this.racers) {
-      const rp = this._rankOf(r);
-      if (rp > leaderProg) { leaderProg = rp; leader = r; }
-    }
-
-    // sólo disparan los rivales que van por detrás del líder
-    const shooters = this.rivals.filter(
-      (r) => r !== leader && this._rankOf(r) < leaderProg && !r.spin
-    );
-    if (!shooters.length) return;
-    const shooter = shooters[(Math.random() * shooters.length) | 0];
-    const kind = Math.random() < 0.35 ? "azul" : "rojo";  // azul = castigo seguro al líder
-    this._launchShellFrom(kind, shooter, leader);
-  }
-
-  _placeRacers() {
-    // TOPE DURO definitivo: ni el jugador ni los rivales pueden pasar la valla,
-    // pase lo que pase (choques, centrífuga, etc.). Es la única fuente de verdad.
-    const WALL = ROAD_HALF + 1.2;
-
-    for (const P of this.players) this._placeOne(P);
-
-    // rivales
-    for (const r of this.rivals) {
-      r.lateral = Math.max(-WALL, Math.min(WALL, r.lateral));  // tampoco pasan la valla
-      const { f, x, y, z } = trackPoint(r.u, r.lateral);
-      r.kart.group.position.set(x, y + this._airHeight(r.air), z);
-      r.kart.group.rotation.y = Math.atan2(f.tangent.x, f.tangent.z) + (r.steerYaw || 0) + (r.spin > 0 ? (r.spinAngle || 0) : 0);
-      const scl = r.shrink > 0 ? 0.5 : 1;
-      r.kart.group.scale.setScalar(scl);
-      for (const w of r.kart.wheels) w.rotation.x += r.speed * 0.03;
-      r.xz = { x, z };
-      // Progreso del rival SIEMPRE definido (también en la parrilla/intro, antes
-      // de que corra _updateRivals): si no, en la salida su progreso es undefined
-      // (se lee como 0) y la posición inicial del jugador sale mal y cambia al
-      // arrancar. Con esto la posición de salida es estable y la real de la parrilla.
-      r.progress = r.laps + r.u;
-    }
-  }
-
-  // Encuadre de persecución: detrás del kart y mirando adelante, según la
-  // dirección (dx, dz). El suavizado y el temblor los pone cada cámara.
-  _chaseTarget(P, dx, dz) {
-    const g = P.kart.group.position;
+  // Encuadre de persecución: detrás del kart y mirando adelante. Sigue la dirección
+  // de la PISTA, no la del kart: en un trompo la cámara se queda detrás en vez de
+  // orbitar como un remolino.
+  _chaseTarget(P) {
+    const g = P.pose, { x: dx, z: dz } = P.pos.tangent;
     return {
       pos: new THREE.Vector3(g.x - dx * 11, g.y + 6, g.z - dz * 11),
       look: new THREE.Vector3(g.x + dx * 14, g.y + 2.2, g.z + dz * 14),
     };
   }
 
-  _updateCamera(P, lerp) {
-    const { pos: targetPos, look: targetLook } =
-      this._chaseTarget(P, P.pos.tangent.x, P.pos.tangent.z);
-    P.camPos.lerp(targetPos, lerp);
-    P.camLook.lerp(targetLook, lerp);
+  _chase(P, lerp, shake) {
+    const { pos, look } = this._chaseTarget(P);
+    P.camPos.lerp(pos, lerp);
+    P.camLook.lerp(look, lerp);
     P.camera.position.copy(P.camPos);
-    if (P.shake > 0) {
-      P.camera.position.x += (Math.random() - 0.5) * P.shake * 1.6;
-      P.camera.position.y += (Math.random() - 0.5) * P.shake * 1.6;
+    if (shake > 0) {
+      P.camera.position.x += (Math.random() - 0.5) * shake * 1.6;
+      P.camera.position.y += (Math.random() - 0.5) * shake * 1.6;
     }
     P.camera.lookAt(P.camLook);
   }
 
   _updateHUD() {
-    const t = this.raceTime;
+    const t = this.sim.raceTime;
     const m = Math.floor(t / 60);
     const s = Math.floor(t % 60);
     const cs = Math.floor((t * 100) % 100);
     const timeStr = `${m}'${String(s).padStart(2, "0")}"${String(cs).padStart(2, "0")}`;
 
-    // ranking global (todos los corredores) por progreso
-    const ranking = this.racers
-      .map((r) => ({ r, progress: this._rankOf(r) }))
-      .sort((a, b) => b.progress - a.progress);
+    const ranking = this.sim.standings();
 
     const suffix = ["th", "st", "nd", "rd"];
-    for (const P of this.players) {
-      const h = P.hud; if (!h) continue;
-      if (this.net && P.index !== this.net.localIndex) continue;   // HUD oculto online
+    for (const P of this.viewers) {
+      const h = P.hud;
       // Solo se toca el DOM cuando el valor cambia (esto corre en cada frame).
-      const lap = Math.min(P.lap, this.totalLaps);
-      if (h.shownLap !== lap) { h.shownLap = lap; h.lap.textContent = `LAP ${lap}/${this.totalLaps}`; }
+      const lap = P.laps + 1;
+      if (h.shownLap !== lap) { h.shownLap = lap; h.lap.textContent = `LAP ${lap}/${this.sim.totalLaps}`; }
       h.time.textContent = timeStr;
 
       let place = 1;
-      ranking.forEach((entry, i) => {
+      ranking.forEach((r, i) => {
         const s = h.posSlots[i]; if (!s) return;
-        const c = entry.r.character, mine = entry.r === P;
+        const c = r.character, mine = r === P;
         if (s.id !== c.id) { s.id = c.id; s.face.src = c.photo; }
         if (s.mine !== mine) { s.mine = mine; s.slot.classList.toggle("is-player", mine); }
         if (mine) place = i + 1;
@@ -3168,25 +2098,22 @@ class Race {
   }
 
   _drawMinimap(P) {
-    const cv = P.hud && P.hud.minimap;
-    if (!cv) return;
+    const cv = P.hud.minimap;
     const ctx = cv.getContext("2d");
     ctx.clearRect(0, 0, cv.width, cv.height);
     ctx.drawImage(this.miniTrack, 0, 0);
 
     // los demás corredores
     for (const r of this.racers) {
-      if (r === P || !r.xz) continue;
+      if (r === P) continue;
       const [X, Y] = this.miniXY(r.xz.x, r.xz.z);
       ctx.fillStyle = r.character.color || "#fff";
       ctx.beginPath(); ctx.arc(X, Y, 4, 0, Math.PI * 2); ctx.fill();
     }
     // este jugador (punto grande con borde)
-    if (P.xz) {
-      const [X, Y] = this.miniXY(P.xz.x, P.xz.z);
-      ctx.fillStyle = "#fff";
-      ctx.beginPath(); ctx.arc(X, Y, 6, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.stroke();
-    }
+    const [X, Y] = this.miniXY(P.xz.x, P.xz.z);
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.arc(X, Y, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.stroke();
   }
 }
