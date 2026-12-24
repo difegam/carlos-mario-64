@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node control-server.js",
     "clipper": "node tools/clipper/server.mjs",
-    "test": "node --test tools/clipper/test.mjs test/*.test.mjs"
+    "check": "node .claude/skills/extend-game/scripts/check.mjs",
+    "test": "node --test tools/clipper/test.mjs tools/check.test.mjs test/*.test.mjs"
   },
   "engines": {
     "node": ">=18"
