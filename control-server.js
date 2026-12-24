@@ -57,8 +57,14 @@ function getLocalIP() {
 //  SERVIDOR HTTP (archivos estáticos + rutas especiales)
 // =============================================================================
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, "http://localhost");
-  let pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
+  } catch (_) { /* URL mal formada, p.ej. "/%" */ }
+  if (!pathname || pathname.includes("\0")) {   // fs lanza si la ruta lleva un byte nulo
+    res.writeHead(400).end("Bad Request");
+    return;
+  }
 
   // Ruta especial: la página del control.
   if (pathname === "/control" || pathname === "/control/") {
@@ -310,6 +316,7 @@ function handleMessage(client, raw) {
   } catch (_) {
     return;
   }
+  if (!msg || typeof msg !== "object") return;   // JSON válido pero no es un mensaje (null, 5…)
 
   if (msg.t === "hello") {
     // Sala: la manda el juego (QR) y el celular (desde el parámetro ?room=).
@@ -325,7 +332,7 @@ function handleMessage(client, raw) {
       if (pid === null) { sendTo(client, { t: "full" }); return; }
       client.role = "player";
       client.pid = pid;
-      client.name = (msg.name || "").slice(0, MAX_NAME);
+      client.name = typeof msg.name === "string" ? msg.name.slice(0, MAX_NAME) : "";
       client.char = msg.char || null;
       sendTo(client, { t: "welcome", pid, host: isHost(client) });
       broadcastRoster(client.room);
@@ -403,15 +410,17 @@ function handleMessage(client, raw) {
 //  ARRANQUE (busca un puerto libre a partir del 8000)
 // =============================================================================
 function listen(port) {
-  server.once("error", (err) => {
+  const onError = (err) => {
+    server.off("listening", onListening);   // si no, el aviso saldría también por este puerto
     if (err.code === "EADDRINUSE" && port < DEFAULT_PORT + 50) {
       listen(port + 1);
     } else {
       console.error("No pude arrancar el servidor:", err.message);
       process.exit(1);
     }
-  });
-  server.listen(port, () => {
+  };
+  const onListening = () => {
+    server.off("error", onError);
     const ip = getLocalIP();
     console.log("");
     console.log("  🏁  CARLOS MARIO 64  —  con control por celular");
@@ -422,7 +431,10 @@ function listen(port) {
     console.log("  El PC y el celular deben estar en la MISMA red WiFi.");
     console.log("  Deja esta ventana abierta mientras juegas.");
     console.log("");
-  });
+  };
+  server.once("error", onError);
+  server.once("listening", onListening);
+  server.listen(port);
 }
 
 listen(DEFAULT_PORT);
