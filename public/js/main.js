@@ -1063,7 +1063,9 @@ window.addEventListener("keydown", (e) => {
       break;
 
     case "select": {
-      const cols = 4;
+      // columnas reales según el tamaño de pantalla: tarjetas de la primera fila
+      const boxes = [...charGrid.children];
+      const cols = boxes.filter((b) => b.offsetTop === boxes[0].offsetTop).length;
       const prev = charIndex;
       if (act === "right") charIndex = Math.min(CHARACTERS.length - 1, charIndex + 1);
       if (act === "left") charIndex = Math.max(0, charIndex - 1);

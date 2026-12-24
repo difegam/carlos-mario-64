@@ -1230,3 +1230,62 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   .lobby-char-grid { grid-template-columns: repeat(8, 1fr); }
   .lobby-char img { max-width: 64px; }
 }
+
+/* =================================================================== */
+/*  PLAYER SELECT: los 13 personajes siempre caben en la pantalla.     */
+/*  Cada tarjeta mide lo que permita el ANCHO o el ALTO, lo menor.     */
+/* =================================================================== */
+#screen-select {
+  --cols: 7; --rows: 2; --gap: clamp(6px, 1.2vmin, 14px);
+  --side: 16px;      /* margen libre a cada lado */
+  --chrome: 210px;   /* título + elegido + ayuda */
+  --name: clamp(9px, min(1.1vw, 2vh), 15px);
+  justify-content: flex-start;
+  padding: 10px 0 40px;
+}
+#screen-select > :first-child { margin-top: auto; }
+#screen-select > .selected-panel { margin-bottom: auto; }
+#screen-select > * { flex-shrink: 0; }
+#screen-select .retro-title { font-size: clamp(18px, min(3.4vw, 5.5vh), 56px); padding: 6px 28px; margin-bottom: var(--gap); }
+#screen-select .char-grid {
+  --card: max(56px, min(
+    (100vw - 2 * var(--side) - (var(--cols) - 1) * var(--gap)) / var(--cols),
+    (100dvh - var(--chrome) - (var(--rows) - 1) * var(--gap)) / var(--rows) - var(--name) * 2.2
+  ));
+  display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap);
+  width: calc(var(--cols) * var(--card) + (var(--cols) - 1) * var(--gap) + 1px);
+  max-width: none;
+}
+#screen-select .char-box { width: var(--card); min-width: 0; }
+#screen-select .char-name {
+  font-size: min(var(--name), calc(var(--card) * 0.11));
+  letter-spacing: 0; padding: 0.4em 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#screen-select .player-badge { font-size: 13px; }
+#screen-select .selected-panel { margin-top: var(--gap); }
+#screen-select .selected-face { width: clamp(36px, 7vh, 56px); height: clamp(36px, 7vh, 56px); }
+#screen-select .selected-name { font-size: clamp(16px, min(2vw, 4vh), 34px); }
+#screen-select .hint { bottom: 10px; margin: 0; width: 100%; text-align: center; font-size: clamp(11px, 1.1vw, 15px); }
+
+/* Pantallas casi cuadradas (tablet acostada, ventana angosta): 3 filas */
+@media (max-aspect-ratio: 3/2) { #screen-select { --cols: 5; --rows: 3; } }
+/* Vertical: 4 columnas; muy alargado, las tarjetas crecen a lo ancho */
+@media (orientation: portrait) { #screen-select { --cols: 4; --rows: 4; --side: 10px; } }
+
+/* Computador: deja sitio al panel "Juega con el celular" (más compacto) */
+@media (min-width: 900px) and (pointer: fine) {
+  body:has(#remote-panel) #screen-select { --side: 180px; }
+  body:has(#screen-select.active) #remote-panel:not(.collapsed) { width: 160px; padding: 10px; }
+  body:has(#screen-select.active) #remote-panel .rp-url { display: none; }
+  body:has(#screen-select.active) #remote-panel .rp-title { font-size: 9px; padding: 0 12px; }
+}
+/* Táctil: deja libres el joystick y los botones A/B */
+@media (pointer: coarse) and (orientation: portrait) {
+  #screen-select { --chrome: calc(180px + 20vh); padding-bottom: 20vh; }
+  #screen-select .hint { display: none; }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  #screen-select { --side: 36vmin; --chrome: 140px; padding-bottom: 8px; }
+  #screen-select .hint { display: none; }
+}
