@@ -1,4 +1,4 @@
-// Máquina de estados: Title -> Mode Select -> Character Select -> World Intro -> Race
+// Máquina de estados: Title -> Anuncio Jovex -> Mode Select -> Character Select -> World Intro -> Race
 
 const screens = {
   title: document.getElementById("screen-title"),
@@ -11,6 +11,7 @@ const screens = {
   champion: document.getElementById("screen-champion"),
   online: document.getElementById("screen-online"),
   lobby: document.getElementById("screen-lobby"),
+  promo: document.getElementById("screen-promo"),
 };
 
 let state = "title";
@@ -660,6 +661,32 @@ function showScreen(name) {
   if (name !== "race") stopEngine();
 }
 
+// ---------- ANUNCIO JOVEX ----------
+// Se muestra al iniciar, antes de elegir modo y personaje. `next` es lo que
+// sigue al cerrarlo (por defecto el MODE SELECT).
+let promoNext = null;
+let promoShownAt = 0;
+function showPromo(next) {
+  promoNext = next || null;
+  promoShownAt = performance.now();
+  showScreen("promo");
+  screens.promo.scrollTop = 0;
+  track("promo_view");
+}
+function closePromo() {
+  // pausa corta: un doble ENTER en la portada no debe saltarse el anuncio
+  if (state !== "promo" || performance.now() - promoShownAt < 800) return;
+  if (promoNext) { promoNext(); return; }
+  modeIndex = 0;
+  renderModeSelect();
+  showScreen("mode");
+}
+window.showPromo = showPromo;
+document.getElementById("promo-continue").addEventListener("click", closePromo);
+document.querySelectorAll("#screen-promo a").forEach((a) => {
+  a.addEventListener("click", () => track("promo_click", { url: a.href }));
+});
+
 // ---------- MODE SELECT ----------
 function renderModeSelect() {
   document.querySelectorAll(".mode-box").forEach((box, i) => {
@@ -1017,11 +1044,15 @@ window.addEventListener("keydown", (e) => {
   const act = navAction(e.code);
   switch (state) {
     case "title":
+      if (act === "ok") showPromo();
+      break;
+
+    case "promo":
       if (act === "ok") {
-        modeIndex = 0;
-        renderModeSelect();
-        showScreen("mode");
+        e.preventDefault(); // que ENTER no active además un enlace enfocado
+        if (!e.repeat) closePromo();
       }
+      if (act === "back") showScreen("title");
       break;
 
     case "mode":

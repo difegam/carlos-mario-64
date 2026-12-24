@@ -378,8 +378,11 @@
     if (code.length === 4) {
       // Entra directo al lobby de esa sala, saltando el menú.
       room = code;
-      // Pequeña espera para que el resto del juego (CHARACTERS, screens) esté listo.
-      connect();
+      // Quien entra por invitación también ve el anuncio antes de la sala.
+      showPromo(() => {
+        showScreen("online"); // muestra errores de conexión mientras entra
+        connect();
+      });
     }
   }
 
