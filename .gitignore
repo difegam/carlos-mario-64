@@ -23,3 +23,14 @@ node_modules/
 
 # Cloudflare Wrangler
 .wrangler/
+
+# Material promocional pesado o duplicado (los MP4 van en un release de GitHub)
+/promo/*.mp4
+/promo/video/
+/promo/video-vertical/
+/promo/screenshots/
+/promo/icons/*
+!/promo/icons/logo.svg
+!/promo/icons/logo-wordmark.svg
+!/promo/icons/logo-512.png
+!/promo/icons/logo-1024.png
