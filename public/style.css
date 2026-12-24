@@ -1289,3 +1289,20 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   #screen-select { --side: 36vmin; --chrome: 140px; padding-bottom: 8px; }
   #screen-select .hint { display: none; }
 }
+
+/* ---------- Visor 3D de personajes ---------- */
+.view3d-btn, .viewer3d-bar button {
+  font: inherit; font-weight: 800; cursor: pointer; color: #1a1a1a;
+  background: #ffd21a; border: 3px solid #1a1a1a; border-radius: 10px; padding: 6px 14px;
+}
+.viewer3d {
+  position: fixed; inset: 0; z-index: 100000; display: flex; flex-direction: column;
+  background: radial-gradient(circle at 50% 40%, #5aa9e6, #14284b 80%);
+}
+.viewer3d[hidden] { display: none; }
+.viewer3d canvas { flex: 1; min-height: 0; width: 100%; touch-action: none; cursor: grab; }
+.viewer3d-name {
+  text-align: center; color: #fff; font-weight: 900; font-size: clamp(22px, 5vh, 48px);
+  text-shadow: 3px 3px 0 #000; padding-top: 2vh;
+}
+.viewer3d-bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 10px 10px 2vh; }
