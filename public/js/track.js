@@ -2,6 +2,7 @@
 // Cada mundo define sus puntos de control (curva cerrada Catmull-Rom en XZ,
 // con 'y' para lomas y bajadas), su ancho de carretera, su tema de colores y
 // sus adornos especiales (túneles, estatuas, colinas, edificios).
+// musicVolume: los mundos 2 y 3 van más bajos para no tapar efectos y voces.
 //
 // Globals mutables que consume race.js: TRACK_CURVE, TRACK_LENGTH,
 // ROAD_WIDTH, ROAD_HALF, WORLD. Se cambian con setWorld(i).
@@ -13,6 +14,7 @@ const WORLDS = [
     id: "carlosmario",
     name: "COLOMBIA CITY",
     subtitle: "COLOMBIA CITY",
+    musicVolume: 0.5,
     roadWidth: 34,
     build: function () {
       const pts = [];
@@ -30,7 +32,6 @@ const WORLDS = [
       hemi: [0xffffff, 0x557733],
       grass: ["#3f9e3f", "#46ab46"],
       wall: ["#f4c20d", "#1d4ed8"],   // bloques azul/amarillo
-      pano: "hills",
     },
     features: {},
   },
@@ -40,6 +41,7 @@ const WORLDS = [
     id: "lomas",
     name: "MUNDO 2",
     subtitle: "LOMAS Y TÚNELES",
+    musicVolume: 0.3,
     roadWidth: 36,
     build: function () {
       const pts = [];
@@ -62,7 +64,6 @@ const WORLDS = [
       hemi: [0xfff3c4, 0x6b8f3a],
       grass: ["#4fb24a", "#58c152"],
       wall: ["#e84d3d", "#2f8f36"],             // bloques rojo/verde
-      pano: "bighills",
     },
     features: {
       // túneles: tramos (u0..u1) donde la pista pasa bajo una bóveda
@@ -76,6 +77,7 @@ const WORLDS = [
     id: "estadio",
     name: "MUNDO 3",
     subtitle: "ESTADIO DE LAS ESTATUAS",
+    musicVolume: 0.3,
     roadWidth: 38,
     // Trazado complejo inspirado en el mapa: horquillas, eses y rectas.
     // Algunos puntos llevan altura (y) para formar RAMPAS con salto.
@@ -110,7 +112,6 @@ const WORLDS = [
       hemi: [0xffffff, 0x4f6a44],
       grass: ["#49ab49", "#57bb57"],
       wall: ["#ffffff", "#e23b3b"],             // vallas rojo/blanco
-      pano: "city",
     },
     features: {
       // estatuas DORADAS grandes, junto a la pista para que se vean al pasar
@@ -130,6 +131,7 @@ const WORLDS = [
     id: "navidad",
     name: "MUNDO 4",
     subtitle: "NAVIDAD COLOMBIANA",
+    musicVolume: 0.5,
     roadWidth: 36,
     // Pueblo de montaña en diciembre: subidas y bajadas EMPINADAS.
     build: function () {
@@ -152,7 +154,6 @@ const WORLDS = [
       hemi: [0x2a3a66, 0x0a0c16],                 // luna tenue arriba, suelo oscuro
       grass: ["#16311d", "#1b3b24"],              // césped oscuro de noche
       wall: ["#c81d25", "#1f8a3b"],               // vallas rojo/verde navidad
-      pano: "night",
       night: true,
     },
     features: {
@@ -196,6 +197,14 @@ function trackFrame(u) {
   const tangent = TRACK_CURVE.getTangentAt(u).normalize();
   const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
   return { pos, tangent, normal };
+}
+
+// Punto a 'lateral' unidades del centro de la pista en u (+ derecha, - izquierda)
+function trackPoint(u, lateral) {
+  const f = trackFrame(u);
+  return {
+    f, x: f.pos.x + f.normal.x * lateral, y: f.pos.y, z: f.pos.z + f.normal.z * lateral,
+  };
 }
 
 // Puntos 2D (XZ) para dibujar el minimapa

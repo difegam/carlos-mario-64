@@ -4,13 +4,11 @@
 //  Cada persona abre el juego en SU celular y entra a una "sala" con un código
 //  corto (o por un enlace compartido ?sala=XXXX). Dentro de la sala:
 //    - El primero en entrar es el ANFITRIÓN (host): su navegador simula la
-//      carrera de verdad y transmite el estado (eso vive en race.js, Etapa 3).
+//      carrera de verdad (race.js) y transmite el estado.
 //    - Los demás son INVITADOS: mandan su input y dibujan lo que llega del host.
 //
-//  Este archivo maneja SOLO el lobby: crear/unirse, elegir personaje, ver quién
-//  está conectado y arrancar. El arranque de la carrera en red lo hará la
-//  Etapa 3 (window.OnlineRace.begin). Hasta entonces, el "¡EMPEZAR!" del host
-//  se propaga a todos (prueba de que la sala funciona) y muestra un aviso.
+//  Este archivo maneja el lobby (crear/unirse, elegir personaje, arrancar), une
+//  race.js con el WebSocket durante la carrera y lleva el campeonato.
 // =============================================================================
 
 (function () {
@@ -25,7 +23,6 @@
   let isHost = false;
   let roster = [];         // [{pid, name, char, host}]
   let myChar = null;       // id del personaje elegido
-  let connected = false;
 
   // ---- Utilidades ----
   const $ = (id) => document.getElementById(id);
@@ -46,11 +43,6 @@
     return location.origin.replace(/\/$/, "") + "/?sala=" + encodeURIComponent(room);
   }
 
-  // Nombre por defecto si la persona no escribe uno: "Jugador N".
-  function defaultName() {
-    return "Jugador " + (myPid || "?");
-  }
-
   // ---------------------------------------------------------------------------
   //  Conexión WebSocket (rol "player")
   // ---------------------------------------------------------------------------
@@ -63,7 +55,6 @@
     }
 
     ws.onopen = () => {
-      connected = true;
       ws.send(JSON.stringify({ t: "hello", role: "player", room, char: myChar, name: "" }));
     };
 
@@ -73,7 +64,6 @@
     };
 
     ws.onclose = () => {
-      connected = false;
       // Si seguimos en el lobby, avisamos; si ya estamos en carrera lo maneja race.js.
       if (state === "lobby") showLobbyNote("Se perdió la conexión. Vuelve a entrar.");
     };
@@ -124,8 +114,8 @@
         if (me) isHost = !!me.host;
         // Si el anfitrión se cae EN PLENA carrera, nadie la está simulando:
         // se corta para todos y se vuelve a la sala de espera.
-        if (msg.hostLeft && window.OnlineRace && window.OnlineRace.active) {
-          window.OnlineRace.exit();
+        if (msg.hostLeft && raceActive) {
+          exitRace();
           showLobbyNote("El anfitrión se desconectó. La carrera se detuvo.");
           renderLobby();
           break;
@@ -136,18 +126,18 @@
 
       case "start":
         // El anfitrión arrancó (1ª o siguiente carrera del campeonato).
-        beginRace(msg);
+        beginNetRace(msg);
         break;
 
       case "gp":
         // Clasificación / campeón que manda el host entre carreras.
-        if (window.OnlineRace && window.OnlineRace.onGp) window.OnlineRace.onGp(msg);
+        showGp(msg);
         break;
 
-      // "state" e "input" los consume la carrera en red (Etapa 3).
+      // "state" e "input" los consume la carrera en red.
       case "state":
       case "input":
-        if (window.OnlineRace && window.OnlineRace.onNet) window.OnlineRace.onNet(msg);
+        onNet(msg);
         break;
     }
   }
@@ -155,7 +145,6 @@
   function disconnect() {
     try { if (ws) ws.close(); } catch (_) {}
     ws = null;
-    connected = false;
   }
 
   // ---------------------------------------------------------------------------
@@ -292,22 +281,7 @@
     const music = pickRandomMusic();
     const payload = { t: "start", seed, world: GP_WORLDS[0], cup: 0, roster, music };
     send(payload);
-    beginRace(payload);     // el host también arranca su propia carrera
-  }
-
-  // Arranque de la carrera en red. En la Etapa 3 esto construye el Race.
-  function beginRace(cfg) {
-    if (window.OnlineRace && window.OnlineRace.begin) {
-      window.OnlineRace.begin({
-        seed: cfg.seed, world: cfg.world, cup: cfg.cup, music: cfg.music,
-        roster: cfg.roster || roster, myPid, isHost,
-        send, // para que la carrera mande input/estado por el mismo socket
-      });
-      return;
-    }
-    // Etapa 2 (sin netcode todavía): deja constancia visible de que funcionó.
-    showLobbyNote("🏁 ¡" + (isHost ? "Arrancaste" : "El anfitrión arrancó") +
-      " la carrera! (el online se completa en la Etapa 3)");
+    beginNetRace(payload);     // el host también arranca su propia carrera
   }
 
   // ---------------------------------------------------------------------------
@@ -404,7 +378,6 @@
   //  CARRERA EN RED (host / invitado) — orquesta race.js con el WebSocket
   // ===========================================================================
   let netRace = null;
-  let sendFn = null;
   let isHostFlag = false;
   let pidIndex = {};        // pid -> índice de jugador en la carrera
   let raceActive = false;
@@ -412,7 +385,7 @@
   let raceKeysWired = false;
 
   // ---- Campeonato: 4 carreras seguidas sumando puntos, luego el campeón ----
-  const GP_WORLDS = [0, 1, 2, 3];        // los 4 mundos, en orden
+  const GP_WORLDS = CUPS[0].maps;        // los mismos mundos que la copa local
   let champPoints = null;                // (host) id de personaje -> puntos
   let champIdx = 0;                      // índice de la carrera actual
   let gpScreen = null;                   // "standings" | "champion" | null
@@ -446,9 +419,10 @@
     if (el) el.style.display = "none";
   }
 
+  // cfg = mensaje "start" del host: { world, roster, music }
   function beginNetRace(cfg) {
     // Roster ordenado por pid -> índices de jugador estables en todos los equipos.
-    const r = (cfg.roster || []).slice().sort((a, b) => a.pid - b.pid);
+    const r = (cfg.roster || roster).slice().sort((a, b) => a.pid - b.pid);
     // Completa los personajes no elegidos con los que queden libres.
     const used = new Set(r.map((p) => p.char).filter(Boolean));
     const spare = CHARACTERS.filter((c) => !used.has(c.id)).map((c) => c.id);
@@ -457,11 +431,10 @@
       return CHARACTERS.find((c) => c.id === id) || CHARACTERS[0];
     });
 
-    const localIndex = Math.max(0, r.findIndex((p) => p.pid === cfg.myPid));
+    const localIndex = Math.max(0, r.findIndex((p) => p.pid === myPid));
     pidIndex = {};
     r.forEach((p, i) => { pidIndex[p.pid] = i; });
-    isHostFlag = !!cfg.isHost;
-    sendFn = cfg.send;
+    isHostFlag = isHost;
     gpScreen = null;                     // ya no estamos en clasificación/campeón
 
     // Feedback YA: pinta "CARGANDO…" y construye el mundo en el siguiente frame,
@@ -475,7 +448,7 @@
       netRace.setNet({ role: isHostFlag ? "host" : "guest", localIndex });
       netRace.start();
       raceActive = true;
-      window.__netRace = netRace;   // referencia para depurar en consola
+      window.__netRace = netRace;   // la lee touch.js (y sirve para depurar)
       hideLoading();
 
       setMusicForWorld(cfg.world || 0, cfg.music);  // misma canción que el host
@@ -549,7 +522,7 @@
     const seed = (Math.random() * 1e9) | 0;
     const music = pickRandomMusic();   // misma canción para toda la sala
     send({ t: "start", seed, world, cup: 0, roster, music });
-    beginRace({ seed, world, cup: 0, roster, music });
+    beginNetRace({ world, roster, music });
   }
 
   // Pinta la clasificación o el campeón (host e invitados) con los puntos del host.
@@ -564,23 +537,11 @@
     else renderStandings(ranking, data);
   }
 
-  function rankRow(e, i) {
-    const me = isOnlineHuman(e.character.id);
-    const row = document.createElement("div");
-    row.className = "standings-row" + (me ? " me" : "");
-    row.innerHTML =
-      `<span class="st-pos">${i + 1}º</span>` +
-      `<img src="${e.character.photo}" />` +
-      `<span class="st-name">${e.character.name}</span>` +
-      `<span class="st-pts">${e.points} pts</span>`;
-    return row;
-  }
-
   function renderStandings(ranking, data) {
     $("standings-head").textContent = `CLASIFICACIÓN · CARRERA ${data.raceNum} DE ${data.totalRaces}`;
     const listEl = $("standings-list");
     listEl.innerHTML = "";
-    ranking.forEach((e, i) => listEl.appendChild(rankRow(e, i)));
+    ranking.forEach((e, i) => listEl.appendChild(standingsRow(e, i, isOnlineHuman)));
     $("standings-hint").textContent = isHostFlag
       ? "Toca A / ENTER para la siguiente carrera"
       : "Esperando al anfitrión…";
@@ -588,32 +549,11 @@
   }
 
   function renderChampion(ranking) {
-    const champ = ranking[0];
-    if (champ) {
-      $("champ-name").textContent = champ.character.name;
-      $("champ-points").textContent = `${champ.points} puntos`;
-    }
-    for (let pos = 1; pos <= 3; pos++) {
-      const slot = document.querySelector(`.podium-slot.slot-${pos}`);
-      if (!slot) continue;
-      const e = ranking[pos - 1];
-      if (!e) { slot.style.visibility = "hidden"; continue; }
-      slot.style.visibility = "visible";
-      slot.querySelector(".podium-face").style.backgroundImage = `url(${e.character.photo})`;
-      slot.querySelector(".podium-name").textContent = e.character.name;
-      slot.classList.toggle("me", isOnlineHuman(e.character.id));
-    }
-    const listEl = $("champ-list");
-    listEl.innerHTML = "";
-    ranking.slice(3).forEach((e, idx) => listEl.appendChild(rankRow(e, idx + 3)));
-    listEl.style.display = ranking.length > 3 ? "flex" : "none";
+    renderPodium(ranking, isOnlineHuman);
     const hint = document.querySelector("#screen-champion .hint");
     if (hint) hint.textContent = isHostFlag ? "Toca A / ENTER para volver a la sala" : "¡Fin del campeonato!";
     showScreen("champion");
   }
-
-  // El invitado recibe la clasificación/campeón del host.
-  function onGp(data) { showGp(data); }
 
   function wireRaceKeys() {
     if (raceKeysWired) return;
@@ -641,20 +581,12 @@
     });
   }
 
+  // Estado que consultan main.js y touch.js
   window.OnlineRace = {
-    begin: beginNetRace,
-    onNet,
-    onGp,
-    exit: exitRace,
     get active() { return raceActive; },
     get inGp() { return gpScreen != null; },
   };
 
   // API pública usada por main.js
-  window.Online = {
-    enter,
-    leave,
-    isActive: () => connected,
-    getRoom: () => room,
-  };
+  window.Online = { enter };
 })();

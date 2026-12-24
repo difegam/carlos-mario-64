@@ -52,6 +52,7 @@ js/data.js          datos de los personajes
 js/track.js         definición de las pistas
 js/race.js          motor de la carrera (física, cámara, render en canvas)
 js/main.js          máquina de estados y navegación
+js/pad-keys.js      botones del mando -> teclas del juego (lo usan remote.js y touch.js)
 js/remote.js        control por celular (lado del juego)
 js/touch.js         controles táctiles para jugar en el celular
 control.html        página del mando (se abre en el celular)

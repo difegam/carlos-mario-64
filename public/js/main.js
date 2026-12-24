@@ -144,22 +144,17 @@ const bgMusic = new Audio(MUSIC_POOL[0]);
 bgMusic.loop = true;
 bgMusic.preload = "auto";
 bgMusic.volume = 0.5;
-let musicStarted = false;
 let userPausedMusic = false; // true si el jugador la pausó a propósito
 const musicBtn = document.getElementById("music-toggle");
 
-// Volumen de la música de fondo por mundo. Los mundos 2 y 3 (índices 1 y 2)
-// van un poco más bajos para que no tapen los efectos y las voces.
-const WORLD_MUSIC_VOL = [0.5, 0.3, 0.3, 0.5];
-
 // Elige una canción AL AZAR para la carrera. El worldIndex ya no decide la
-// pista, solo el volumen (mundos 2 y 3 van más bajos para no tapar efectos).
+// pista, solo el volumen (musicVolume en track.js).
 // En ONLINE el host pasa `forcedSrc` para que TODA la sala oiga la misma
 // canción (el invitado no elige al azar, usa la que manda el host).
 function setMusicForWorld(worldIndex, forcedSrc) {
   const src = forcedSrc || pickRandomMusic();
   lastMusicSrc = src;
-  bgMusic.volume = WORLD_MUSIC_VOL[worldIndex] ?? 0.5;
+  bgMusic.volume = WORLDS[worldIndex]?.musicVolume ?? 0.5;
   bgMusic.src = src;
   bgMusic.load();
 }
@@ -173,7 +168,6 @@ function updateMusicBtn() {
 function startMusic() {
   ensureSfx();
   if (userPausedMusic) return;         // si el jugador la apagó, respétalo
-  musicStarted = true;
   bgMusic.currentTime = 0;             // arranca desde el inicio al empezar el mundo
   bgMusic.play().then(updateMusicBtn).catch(() => {});
 }
@@ -194,15 +188,33 @@ let sfxCtx = null;
 let bumpBuffer = null;        // sonido decodificado del choque
 let lastBump = 0;             // antirrebote entre golpes muy seguidos
 
+// Descarga y decodifica un clip. (Forma con callbacks: Safari viejo no devuelve
+// promesa en decodeAudioData.)
+function loadBuffer(url) {
+  return fetch(url)
+    .then((r) => r.arrayBuffer())
+    .then((ab) => new Promise((resolve, reject) => {
+      const p = sfxCtx.decodeAudioData(ab, resolve, reject);
+      if (p) p.catch(() => {});   // el fallo ya llega por reject
+    }));
+}
+// Reproduce un buffer a ese volumen y devuelve el nodo (para poder pararlo).
+function playBuffer(buffer, vol) {
+  const src = sfxCtx.createBufferSource();
+  src.buffer = buffer;
+  const g = sfxCtx.createGain();
+  g.gain.value = vol;
+  src.connect(g).connect(sfxCtx.destination);
+  src.start();
+  return src;
+}
+
 function ensureSfx() {
   if (!sfxCtx) {
     try { sfxCtx = new (window.AudioContext || window.webkitAudioContext)(); }
     catch (e) { return null; }
     // carga y decodifica el mp3 del golpe una sola vez
-    fetch("sonidos/golpe_choque.mp3")
-      .then((r) => r.arrayBuffer())
-      .then((ab) => sfxCtx.decodeAudioData(ab, (b) => { bumpBuffer = b; }))
-      .catch(() => {});
+    loadBuffer("sonidos/golpe_choque.mp3").then((b) => { bumpBuffer = b; }).catch(() => {});
     loadCrashBuffers();   // carga los clips de choque A/B una sola vez
     loadOneShots();       // carga rayo / rempálago / inicio / retén como buffers
   }
@@ -226,14 +238,10 @@ function loadOneShots() {
   Object.values(sfxOneShots).forEach((s) => {
     if (s.buffer || s.loading) return;
     s.loading = true;
-    fetch(s.url)
-      .then((r) => r.arrayBuffer())
-      .then((ab) => sfxCtx.decodeAudioData(
-        ab,
-        (b) => { s.buffer = b; s.loading = false; },
-        () => { s.loading = false; }
-      ))
-      .catch(() => { s.loading = false; });
+    loadBuffer(s.url)
+      .then((b) => { s.buffer = b; })
+      .catch(() => {})
+      .then(() => { s.loading = false; });
   });
 }
 // Reproduce el clip por WebAudio si ya está decodificado. Devuelve true si sonó.
@@ -242,12 +250,7 @@ function playOneShot(name) {
   if (!s) return false;
   const ctx = ensureSfx();
   if (!ctx || !s.buffer) return false;
-  const src = ctx.createBufferSource();
-  src.buffer = s.buffer;
-  const g = ctx.createGain();
-  g.gain.value = s.vol;
-  src.connect(g).connect(ctx.destination);
-  src.start();
+  playBuffer(s.buffer, s.vol);
   return true;
 }
 
@@ -257,14 +260,7 @@ function playBump() {
   const now = performance.now();
   if (now - lastBump < 60) return;   // evita solapes molestos
   lastBump = now;
-  if (bumpBuffer) {
-    const src = ctx.createBufferSource();
-    src.buffer = bumpBuffer;
-    const g = ctx.createGain();
-    g.gain.value = 0.9;
-    src.connect(g).connect(ctx.destination);
-    src.start();
-  }
+  if (bumpBuffer) playBuffer(bumpBuffer, 0.9);
 }
 window.playBump = playBump;
 
@@ -313,10 +309,7 @@ let lastCrash = 0;            // antirrebote
 function loadCrashBuffers() {
   if (!sfxCtx) return;
   ["sonidos/choqueA.mp3", "sonidos/choqueB.mp3"].forEach((url, i) => {
-    fetch(url)
-      .then((r) => r.arrayBuffer())
-      .then((ab) => sfxCtx.decodeAudioData(ab, (b) => { crashBuffers[i] = b; }))
-      .catch(() => {});
+    loadBuffer(url).then((b) => { crashBuffers[i] = b; }).catch(() => {});
   });
 }
 // dist = distancia del choque al jugador (unidades de mundo). 0 = encima.
@@ -333,12 +326,7 @@ function playCrash(dist = 0) {
   let vol = 1 - Math.max(0, dist - 6) / FALLOFF;
   vol = Math.max(0, Math.min(1, vol));
   if (vol <= 0.02) return;              // demasiado lejos: ni suena
-  const src = ctx.createBufferSource();
-  src.buffer = buf;
-  const g = ctx.createGain();
-  g.gain.value = vol * 0.95;
-  src.connect(g).connect(ctx.destination);
-  src.start();
+  playBuffer(buf, vol * 0.95);
 }
 window.playCrash = playCrash;
 
@@ -444,13 +432,8 @@ function playReten() {
   const ctx = (typeof ensureSfx === "function") ? ensureSfx() : null;
   const s = sfxOneShots.reten;
   if (ctx && s && s.buffer) {              // camino fiable: WebAudio
-    const src = ctx.createBufferSource();
-    src.buffer = s.buffer;
-    const g = ctx.createGain();
-    g.gain.value = s.vol;
-    src.connect(g).connect(ctx.destination);
+    const src = playBuffer(s.buffer, s.vol);
     src.onended = () => { if (retenSrc === src) retenSrc = null; };
-    src.start();
     retenSrc = src;
     return;
   }
@@ -604,14 +587,10 @@ const voiceLoading = {};     // id -> true mientras descarga
 function loadVoice(id) {
   if (!sfxCtx || voiceBuffers[id] || voiceLoading[id]) return;
   voiceLoading[id] = true;
-  fetch(`sonidos/voces/${id}.mp3`)
-    .then((r) => r.arrayBuffer())
-    .then((ab) => sfxCtx.decodeAudioData(
-      ab,
-      (b) => { voiceBuffers[id] = b; voiceLoading[id] = false; },
-      () => { voiceLoading[id] = false; }
-    ))
-    .catch(() => { voiceLoading[id] = false; });
+  loadBuffer(`sonidos/voces/${id}.mp3`)
+    .then((b) => { voiceBuffers[id] = b; })
+    .catch(() => {})
+    .then(() => { voiceLoading[id] = false; });
 }
 function loadAllVoices() {
   if (!sfxCtx || typeof CHARACTERS === "undefined") return;
@@ -629,13 +608,8 @@ function playCharVoice(id) {
   const ctx = ensureSfx();
   const buf = voiceBuffers[id];
   if (ctx && buf) {                         // camino fiable: WebAudio
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const g = ctx.createGain();
-    g.gain.value = 0.9;
-    src.connect(g).connect(ctx.destination);
+    const src = playBuffer(buf, 0.9);
     src.onended = () => { if (currentVoiceSrc === src) currentVoiceSrc = null; };
-    src.start();
     currentVoiceSrc = src;
     return;
   }
@@ -938,6 +912,43 @@ function startRace() {
   startMusic(); // la canción arranca aquí, al iniciar la carrera
 }
 
+// ---------- Tabla y podio (también los usa online.js) ----------
+// e = { character, points }; i = posición (0 = 1º); isMe(id) = ¿es un humano?
+function standingsRow(e, i, isMe) {
+  const row = document.createElement("div");
+  row.className = "standings-row" + (isMe(e.character.id) ? " me" : "");
+  row.innerHTML =
+    `<span class="st-pos">${i + 1}º</span>` +
+    `<img src="${e.character.photo}" />` +
+    `<span class="st-name">${e.character.name}</span>` +
+    `<span class="st-pts">${e.points} pts</span>`;
+  return row;
+}
+
+function renderPodium(ranking, isMe) {
+  const champ = ranking[0];
+  if (champ) {
+    document.getElementById("champ-name").textContent = champ.character.name;
+    document.getElementById("champ-points").textContent = `${champ.points} puntos`;
+  }
+  // Podio top 3 (slots 1, 2 y 3)
+  for (let pos = 1; pos <= 3; pos++) {
+    const slot = document.querySelector(`.podium-slot.slot-${pos}`);
+    if (!slot) continue;
+    const e = ranking[pos - 1];
+    if (!e) { slot.style.visibility = "hidden"; continue; }
+    slot.style.visibility = "visible";
+    slot.querySelector(".podium-face").style.backgroundImage = `url(${e.character.photo})`;
+    slot.querySelector(".podium-name").textContent = e.character.name;
+    slot.classList.toggle("me", isMe(e.character.id));
+  }
+  // La lista de abajo muestra del 4º en adelante (el top 3 ya está en el podio)
+  const listEl = document.getElementById("champ-list");
+  listEl.innerHTML = "";
+  ranking.slice(3).forEach((e, idx) => listEl.appendChild(standingsRow(e, idx + 3, isMe)));
+  listEl.style.display = ranking.length > 3 ? "flex" : "none";
+}
+
 // ---------- STANDINGS (acumulado entre mundos) ----------
 function showStandings() {
   const ranking = gpRanking();
@@ -948,17 +959,7 @@ function showStandings() {
       : "CLASIFICACIÓN";
   const listEl = document.getElementById("standings-list");
   listEl.innerHTML = "";
-  ranking.forEach((e, i) => {
-    const me = isHuman(e.character.id);
-    const row = document.createElement("div");
-    row.className = "standings-row" + (me ? " me" : "");
-    row.innerHTML =
-      `<span class="st-pos">${i + 1}º</span>` +
-      `<img src="${e.character.photo}" />` +
-      `<span class="st-name">${e.character.name}</span>` +
-      `<span class="st-pts">${e.points} pts</span>`;
-    listEl.appendChild(row);
-  });
+  ranking.forEach((e, i) => listEl.appendChild(standingsRow(e, i, isHuman)));
   document.getElementById("standings-hint").textContent =
     isLast ? "ENTER para ver al CAMPEÓN" : "ENTER para el siguiente mundo";
   showScreen("standings");
@@ -976,37 +977,7 @@ function showChampion() {
     player_won: humanRank === 0,
     player_rank: humanRank >= 0 ? humanRank + 1 : null,
   });
-  document.getElementById("champ-name").textContent = champ.character.name;
-  document.getElementById("champ-points").textContent = `${champ.points} puntos`;
-
-  // Podio top 3 (slots 1, 2 y 3)
-  for (let pos = 1; pos <= 3; pos++) {
-    const slot = document.querySelector(`.podium-slot.slot-${pos}`);
-    if (!slot) continue;
-    const e = ranking[pos - 1];
-    if (!e) { slot.style.visibility = "hidden"; continue; }
-    slot.style.visibility = "visible";
-    slot.querySelector(".podium-face").style.backgroundImage = `url(${e.character.photo})`;
-    slot.querySelector(".podium-name").textContent = e.character.name;
-    slot.classList.toggle("me", isHuman(e.character.id));
-  }
-
-  // La lista de abajo muestra del 4º en adelante (el top 3 ya está en el podio)
-  const listEl = document.getElementById("champ-list");
-  listEl.innerHTML = "";
-  ranking.slice(3).forEach((e, idx) => {
-    const i = idx + 3;
-    const me = isHuman(e.character.id);
-    const row = document.createElement("div");
-    row.className = "standings-row" + (me ? " me" : "");
-    row.innerHTML =
-      `<span class="st-pos">${i + 1}º</span>` +
-      `<img src="${e.character.photo}" />` +
-      `<span class="st-name">${e.character.name}</span>` +
-      `<span class="st-pts">${e.points} pts</span>`;
-    listEl.appendChild(row);
-  });
-  listEl.style.display = ranking.length > 3 ? "flex" : "none";
+  renderPodium(ranking, isHuman);
   showScreen("champion");
 }
 
