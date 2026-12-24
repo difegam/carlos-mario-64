@@ -1,5 +1,7 @@
 # Carlos Mario 64 🏁
 
+![Carrera nocturna en Carlos Mario 64: un kart recoge una triple arepa de huevo y la lanza a un rival](promo/demo.gif)
+
 Un homenaje casero a **Mario Kart 64**, con personajes propios. Corre en el navegador y es **open source** (licencia [MIT](LICENSE)) — cualquiera puede jugarlo, modificarlo y aportar.
 
 ## 🎮 Cuatro formas de jugar
