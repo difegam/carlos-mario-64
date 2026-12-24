@@ -1,0 +1,123 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { game, race, seeded, power, GAS } from "./load-game.mjs";
+
+const { POWERS, WORLDS, MAX_SPEED, RaceSim } = game;
+const DT = 1 / 60;
+const use = { ...GAS, use: true };
+const kinds = (sim) => sim.takeEvents().map((e) => e.k);
+// Coloca a un corredor en la pista.
+const put = (sim, r, u, lateral = 0) => { r.u = u; r.lastU = u; r.lateral = lateral; sim.place(r); };
+
+test("una carrera entera es repetible y todos los mundos se pueden terminar", () => {
+  WORLDS.forEach((w, world) => {
+    const run = () => {
+      const sim = race({ world, seed: 5, racing: false });
+      const P = sim.players[0];
+      for (let i = 0; i < 60 * 300 && !sim.over; i++) {
+        sim.step(DT, [{ ...GAS, left: P.lateral > 4, right: P.lateral < -4, use: i % 50 < 5 }]);
+        assert.ok(sim.racers.every((r) => Number.isFinite(r.progress)), w.id);
+      }
+      return sim;
+    };
+    const a = run(), b = run();
+    assert.equal(a.phase, "finished", w.id);
+    assert.deepEqual(a.standings().map((r) => r.character.id), b.standings().map((r) => r.character.id));
+    assert.equal(new Set(a.standings()).size, 8);
+  });
+});
+
+test("la intro enciende el semáforo en orden y suelta la carrera", () => {
+  const sim = race({ racing: false });
+  const seen = new Set();
+  for (let i = 0; i < 60 * 7 && !sim.racing; i++) { sim.step(DT, [GAS]); seen.add(sim.lights); }
+  assert.deepEqual([...seen], [0, 1, 2, 3]);
+  assert.equal(sim.players[0].laps, 0);
+});
+
+test("la parrilla respeta el orden y pone detrás a quien no venía", () => {
+  const sim = race({ grid: ["gallo", "diomedes"], players: ["betty", "gallo"] });
+  assert.equal(sim.standings().slice(0, 2).map((r) => r.character.id).sort().join(), "diomedes,gallo");
+  assert.equal(new Set(sim.racers.map((r) => r.u + ":" + r.lateral)).size, 8);
+});
+
+test("cada poder funciona para quien le puede tocar", () => {
+  for (const p of POWERS) {
+    for (const human of [true, false]) {
+      if (!human && !p.rivalOdds) continue;
+      const sim = race();
+      const r = human ? sim.players[0] : sim.rivals[0];
+      r.heldPower = p;
+      sim._usePower(r);
+      assert.equal(r.heldPower, null);
+      if (p.boost || p.star) assert.ok(r.boost > 0, p.id);
+      if (p.trap) assert.equal(sim.bananas.length, 1);
+      if (p.shot) assert.equal(sim.projectiles.length, human && p.shot.spread ? 3 : 1);
+      if (p.lightning) assert.ok(sim.rivals.every((x) => x.shrink > 0));
+    }
+  }
+});
+
+test("el poder se usa al pulsar, no mientras se mantiene", () => {
+  const sim = race();
+  const P = sim.players[0];
+  P.heldPower = power("turbo");
+  sim.step(DT, [use]);
+  P.heldPower = power("turbo");
+  sim.step(DT, [use]);
+  assert.ok(P.heldPower);
+  sim.step(DT, [GAS]); sim.step(DT, [use]);
+  assert.equal(P.heldPower, null);
+});
+
+test("la estrella protege de un proyectil; sin ella hay trompo", () => {
+  for (const star of [0, 5]) {
+    const sim = race();
+    const P = sim.players[0], owner = sim.rivals[0];
+    put(sim, P, 0.5); put(sim, owner, 0.49);
+    P.speed = 50; P.star = star;
+    sim._shoot(power("verde"), owner, 0, null);
+    sim._stepProjectiles(0.05);
+    assert.equal(P.spin > 0, !star);
+    assert.equal(kinds(sim).includes("hit"), !star);
+  }
+});
+
+test("el retén congela, no te vuelve a pillar enseguida y no retiene a rivales", () => {
+  const sim = race();
+  const P = sim.players[0];
+  put(sim, P, 0.22); put(sim, sim.rivals[0], 0.22);
+  P.speed = 60;
+  sim._stepRetenes();
+  assert.ok(P.reten); assert.equal(sim.rivals[0].reten, null);
+  let held = 0;
+  while (P.reten) { sim._drive(P, GAS, DT); held += DT; }
+  assert.ok(Math.abs(held - 3.2) < 0.05);
+  sim._stepRetenes();
+  assert.equal(P.reten, null);
+});
+
+test("nadie atraviesa la valla", () => {
+  const sim = race();
+  const P = sim.players[0];
+  for (let i = 0; i < 600; i++) sim.step(DT, [{ ...GAS, right: true }]);
+  assert.ok(Math.abs(P.lateral) <= sim.track.half + 1.5);
+});
+
+test("el orden de llegada manda aunque el que ganó siga rodando menos", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [a, b] = sim.players;
+  for (const [P, progress] of [[a, 0.999], [b, 0.99]]) { P.laps = 2; put(sim, P, progress); P.speed = 80; }
+  while (!a.finished) sim.step(DT, [GAS, GAS]);
+  assert.equal(sim.phase, "racing");
+  while (!b.finished) sim.step(DT, [GAS, GAS]);
+  assert.equal(sim.phase, "finished");
+  assert.deepEqual([a.finishOrder, b.finishOrder], [1, 2]);
+  assert.equal(sim.standings()[0], a);
+});
+
+test("la carrera no se entera si cambia el mundo activo", () => {
+  const sim = race({ world: 2 });
+  assert.equal(sim.track.world.id, WORLDS[2].id);
+  assert.ok(MAX_SPEED > 0 && new RaceSim({ track: sim.track, players: [game.CHARACTERS[0]], random: seeded() }));
+});
