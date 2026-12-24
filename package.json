@@ -5,7 +5,8 @@
   "license": "MIT",
   "scripts": {
     "start": "node control-server.js",
-    "test": "node --test test/*.test.mjs"
+    "clipper": "node tools/clipper/server.mjs",
+    "test": "node --test tools/clipper/test.mjs test/*.test.mjs"
   },
   "engines": {
     "node": ">=18"

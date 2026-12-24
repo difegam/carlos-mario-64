@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recortador de audio · dev</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: light dark; --line: color-mix(in srgb, CanvasText 20%, Canvas); }
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 960px; margin: 0 auto; padding: 16px; }
+    h1 { font-size: 20px; }
+    button, input, select { font: inherit; min-height: 36px; }
+    #wave { border: 1px solid var(--line); border-radius: 6px; margin: 12px 0; }
+    .bar, .clip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .clip { border-top: 1px solid var(--line); padding: 10px 0; }
+    .clip input[type="number"] { width: 6.5em; }
+    .clip label { display: flex; gap: 4px; align-items: center; }
+    #status { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Recortador de audio (solo desarrollo)</h1>
+  <p>Abre un audio largo, arrastra sobre la onda para marcar cada clip y expórtalo a <code>public/sonidos</code>.</p>
+  <input type="file" id="file" accept="audio/*">
+  <div id="wave"></div>
+  <div class="bar">
+    <button id="play" disabled>▶ / ⏸</button>
+    <label>Zoom <input type="range" id="zoom" min="0" max="300" value="0"></label>
+    <label>Fundido (ms) <input type="number" id="fade" min="0" max="2000" value="30"></label>
+    <label><input type="checkbox" id="normalize" checked> Normalizar</label>
+    <button id="export-all" disabled>Exportar todos</button>
+  </div>
+  <div id="clips"></div>
+  <p id="status" role="status"></p>
+  <datalist id="characters"></datalist>
+  <script src="/wavesurfer.min.js"></script>
+  <script src="/regions.min.js"></script>
+  <script src="/data.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
