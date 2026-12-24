@@ -978,6 +978,8 @@ function showChampion() {
     player_rank: humanRank >= 0 ? humanRank + 1 : null,
   });
   renderPodium(ranking, isHuman);
+  // online.js cambia este texto: hay que reponerlo
+  document.querySelector("#screen-champion .hint").textContent = "ENTER / ESC para volver al inicio";
   showScreen("champion");
 }
 

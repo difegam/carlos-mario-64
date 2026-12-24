@@ -2737,11 +2737,11 @@ class Race {
     if (this.net) {
       const li = this.net.localIndex;
       placeEl.textContent = `${this.players[li].place}º LUGAR`;
-      const hint = panel.querySelector(".results-hint");
-      if (hint) hint.textContent = this.net.role === "host"
-        ? "A / ENTER: clasificación"
-        : "Esperando al anfitrión…";
     }
+    // Siempre se escribe: el panel es el mismo para carreras online y locales.
+    const hint = panel.querySelector(".results-hint");
+    if (hint) hint.textContent = !this.net ? "ENTER / ESC para volver"
+      : this.net.role === "host" ? "A / ENTER: clasificación" : "Esperando al anfitrión…";
     panel.classList.add("show");
 
     // Orden final (para el acumulado del Grand Prix)
