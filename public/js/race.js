@@ -11,6 +11,10 @@ const STEER = 16;            // desplazamiento lateral por seg a velocidad máxi
 const CENTRIFUGAL = 28;      // deriva muy leve hacia afuera (no "guía" el carro; el volante manda)
 const FIELD_SIZE = 8;        // corredores en pista SIEMPRE (jugadores + rivales), pase lo que pase
 
+// Reutiliza entre carreras las imágenes ya descargadas (cada carrera crea sus
+// propias texturas a partir de ellas).
+THREE.Cache.enabled = true;
+
 class Race {
   // characters: un personaje (1 jugador) o un array de personajes (pantalla dividida)
   constructor(canvas, characters, onFinish, gridOrder) {
@@ -1670,7 +1674,7 @@ class Race {
         const { x, y, z } = trackPoint(u, lat);
         sprite.position.set(x, y + 3.4, z);
         this.scene.add(sprite);
-        this.items.push({ sprite, u, lateral: lat, active: true, respawn: 0, bob: Math.random() * Math.PI * 2 });
+        this.items.push({ sprite, x, y, z, active: true, respawn: 0, bob: Math.random() * Math.PI * 2 });
       }
     }
   }
@@ -1683,16 +1687,15 @@ class Race {
         if (it.respawn <= 0) { it.active = true; it.sprite.visible = true; }
         else { it.sprite.visible = false; continue; }
       }
-      // posición sobre la pista + bob flotante
+      // bob flotante (la caja no se mueve de su punto de la pista)
       it.bob += dt * 3;
-      const { x, y, z } = trackPoint(it.u, it.lateral);
-      it.sprite.position.set(x, y + 3.4 + Math.sin(it.bob) * 0.4, z);
+      it.sprite.position.y = it.y + 3.4 + Math.sin(it.bob) * 0.4;
       it.sprite.material.rotation = Math.sin(it.bob * 0.5) * 0.25;
 
       // ¿la toca algún corredor que no lleve poder? (jugadores y rivales)
       for (const r of this.racers) {
         if (r.heldPower || !r.xz) continue;
-        const dx = x - r.xz.x, dz = z - r.xz.z;
+        const dx = it.x - r.xz.x, dz = it.z - r.xz.z;
         if (dx * dx + dz * dz < 16) { // radio ~4
           it.active = false; it.respawn = 4.5; it.sprite.visible = false;
           if (r.isPlayer) this._givePower(r);
@@ -2028,13 +2031,24 @@ class Race {
     root.classList.toggle("split", this.players.length > 1);
 
     // límites del minimapa (comunes a todas las vistas)
-    this.miniPts = minimapPoints();
+    const miniPts = minimapPoints();
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const p of this.miniPts) {
+    for (const p of miniPts) {
       minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
       minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
     }
-    this.miniBounds = { minX, maxX, minZ, maxZ };
+    const pad = 14, W = 180, H = 180;     // tamaño del canvas .hud-minimap
+    const sc = Math.min((W - pad * 2) / (maxX - minX), (H - pad * 2) / (maxZ - minZ));
+    this.miniXY = (x, z) => [pad + (x - minX) * sc, pad + (z - minZ) * sc];
+    // El trazado no cambia en toda la carrera: se pinta una vez y luego se copia.
+    this.miniTrack = document.createElement("canvas");
+    this.miniTrack.width = W; this.miniTrack.height = H;
+    const mctx = this.miniTrack.getContext("2d");
+    mctx.strokeStyle = "rgba(255,255,255,0.9)";
+    mctx.lineWidth = 5;
+    mctx.beginPath();
+    for (const p of miniPts) mctx.lineTo(...this.miniXY(p.x, p.z));
+    mctx.stroke();
 
     const total = FIELD_SIZE; // 8 marcos de posición (tantos como corredores en pista)
     for (const P of this.players) {
@@ -2059,14 +2073,15 @@ class Race {
         slot.className = "pos-slot";
         slot.innerHTML = `<div class="pos-frame"><img class="pos-face" /><span class="pos-num">${i + 1}</span></div>`;
         positions.appendChild(slot);
-        posSlots.push(slot);
+        // id / mine: lo último pintado (ver _updateHUD)
+        posSlots.push({ slot, face: slot.querySelector(".pos-face"), id: null, mine: false });
       }
       P.hud = {
         root: view,
         lap: view.querySelector(".hud-lap"),
         time: view.querySelector(".hud-time"),
         place: view.querySelector(".hud-place"),
-        positions, posSlots,
+        posSlots, shownLap: null, shownPlace: null,
         minimap: view.querySelector(".hud-minimap"),
         message: view.querySelector(".race-message"),
         reten: view.querySelector(".hud-reten"),
@@ -2160,7 +2175,23 @@ class Race {
     document.getElementById("race-results")?.classList.remove("show");
     document.getElementById("ink-overlay")?.classList.remove("show");
     document.getElementById("flash-overlay")?.classList.remove("flash");
+    this._disposeScene();
     if (this.renderer) this.renderer.dispose();
+  }
+
+  // Todas las carreras comparten el canvas (y su contexto WebGL): sin esto, la
+  // geometría y las texturas de cada una se quedan en la GPU. Los materiales
+  // compartidos de Characters3D también: three los recompila al volver a usarlos.
+  _disposeScene() {
+    this.scene.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      for (const m of [].concat(o.material || [])) {
+        if (m.map) m.map.dispose();
+        m.dispose();
+      }
+    });
+    this.scene.background.dispose();
+    for (const t of Object.values(this.powerTex)) t.dispose();
   }
 
   resize() {
@@ -3111,23 +3142,28 @@ class Race {
     const suffix = ["th", "st", "nd", "rd"];
     for (const P of this.players) {
       const h = P.hud; if (!h) continue;
-      h.lap.textContent = `LAP ${Math.min(P.lap, this.totalLaps)}/${this.totalLaps}`;
+      if (this.net && P.index !== this.net.localIndex) continue;   // HUD oculto online
+      // Solo se toca el DOM cuando el valor cambia (esto corre en cada frame).
+      const lap = Math.min(P.lap, this.totalLaps);
+      if (h.shownLap !== lap) { h.shownLap = lap; h.lap.textContent = `LAP ${lap}/${this.totalLaps}`; }
       h.time.textContent = timeStr;
 
       let place = 1;
       ranking.forEach((entry, i) => {
-        const slot = h.posSlots[i]; if (!slot) return;
-        slot.querySelector(".pos-num").textContent = i + 1;
-        slot.querySelector(".pos-face").src = entry.r.character.photo;
-        const mine = entry.r === P;
-        slot.classList.toggle("is-player", mine);
+        const s = h.posSlots[i]; if (!s) return;
+        const c = entry.r.character, mine = entry.r === P;
+        if (s.id !== c.id) { s.id = c.id; s.face.src = c.photo; }
+        if (s.mine !== mine) { s.mine = mine; s.slot.classList.toggle("is-player", mine); }
         if (mine) place = i + 1;
       });
 
-      const ord = (place % 10 < 4 && Math.floor(place / 10) !== 1) ? suffix[place % 10] : "th";
-      h.place.innerHTML = `${place}<span>${ord}</span>`;
+      if (h.shownPlace !== place) {
+        h.shownPlace = place;
+        const ord = (place % 10 < 4 && Math.floor(place / 10) !== 1) ? suffix[place % 10] : "th";
+        h.place.innerHTML = `${place}<span>${ord}</span>`;
+      }
 
-      this._drawMinimap(P, ranking);
+      this._drawMinimap(P);
     }
   }
 
@@ -3135,34 +3171,19 @@ class Race {
     const cv = P.hud && P.hud.minimap;
     if (!cv) return;
     const ctx = cv.getContext("2d");
-    const W = cv.width, H = cv.height;
-    ctx.clearRect(0, 0, W, H);
-    const b = this.miniBounds;
-    const pad = 14;
-    const sx = (W - pad * 2) / (b.maxX - b.minX);
-    const sz = (H - pad * 2) / (b.maxZ - b.minZ);
-    const sc = Math.min(sx, sz);
-    const toXY = (x, z) => [pad + (x - b.minX) * sc, pad + (z - b.minZ) * sc];
-
-    ctx.strokeStyle = "rgba(255,255,255,0.9)";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    this.miniPts.forEach((p, i) => {
-      const [X, Y] = toXY(p.x, p.z);
-      if (i === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
-    });
-    ctx.stroke();
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(this.miniTrack, 0, 0);
 
     // los demás corredores
     for (const r of this.racers) {
       if (r === P || !r.xz) continue;
-      const [X, Y] = toXY(r.xz.x, r.xz.z);
+      const [X, Y] = this.miniXY(r.xz.x, r.xz.z);
       ctx.fillStyle = r.character.color || "#fff";
       ctx.beginPath(); ctx.arc(X, Y, 4, 0, Math.PI * 2); ctx.fill();
     }
     // este jugador (punto grande con borde)
     if (P.xz) {
-      const [X, Y] = toXY(P.xz.x, P.xz.z);
+      const [X, Y] = this.miniXY(P.xz.x, P.xz.z);
       ctx.fillStyle = "#fff";
       ctx.beginPath(); ctx.arc(X, Y, 6, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.stroke();

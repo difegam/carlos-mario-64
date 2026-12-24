@@ -484,6 +484,7 @@
     raceActive = false;
     stopTimers();
     if (netRace) { try { netRace.stop(); } catch (_) {} netRace = null; }
+    window.__netRace = null;             // no retener la escena terminada
   }
 
   // Abandonar el campeonato: vuelve a la sala y limpia los puntos.

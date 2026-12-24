@@ -547,6 +547,7 @@ const Characters3D = (() => {
         const a = (i / 5) * Math.PI * 2;
         add(w, boltGeo, metal, s * 0.11, Math.sin(a) * 0.15, Math.cos(a) * 0.15);
       }
+      bake(w, []);   // antes de colocarla: 8 mallas -> 3 (una por material)
       w.position.set(s * 1.02, 0.43, z);
       group.add(w);
       const fender = add(group, fenderGeo, black, s * 1.02, 0.43, z);
@@ -565,14 +566,22 @@ const Characters3D = (() => {
       meshes.push(o);
     });
     meshes.forEach((m) => {
-      const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-      g.applyMatrix4(m.matrixWorld);
+      const g = m.geometry.clone().applyMatrix4(m.matrixWorld);
       if (!buckets.has(m.material)) buckets.set(m.material, []);
       buckets.get(m.material).push(g);
       m.removeFromParent();
     });
     buckets.forEach((geos, material) => {
       const merged = new THREE.BufferGeometry();
+      const indices = [];
+      let base = 0;
+      geos.forEach((g) => {
+        const n = g.attributes.position.count;
+        if (g.index) for (const i of g.index.array) indices.push(base + i);
+        else for (let i = 0; i < n; i++) indices.push(base + i);
+        base += n;
+      });
+      merged.setIndex(indices);
       ["position", "normal", "uv"].forEach((name) => {
         const size = name === "uv" ? 2 : 3;
         const out = new Float32Array(geos.reduce((n, g) => n + g.attributes.position.count * size, 0));
