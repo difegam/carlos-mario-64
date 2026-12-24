@@ -15,17 +15,35 @@ const CHARACTERS = [
   { id: "cevichica",   name: "CEVICHICA",    photo: "assets/characters/cevichica.png",   photo3d: "assets/characters_3d/cevichica.png",   color: "#27ae60" },
 ];
 
-// Poderes que entrega la caja mágica (Aguardiente Amarillo)
+// Poderes que entrega la caja mágica (Aguardiente Amarillo). Aquí está TODO lo de
+// cada poder; race-sim.js lo aplica igual a jugadores y rivales.
 // NOTA: los ids verde/rojo/azul se conservan por compatibilidad del motor,
 // pero ahora son comida colombiana: empanada, pandebono y buñuelo.
+//
+//   sound       lo que oye quien lo usa (ver sound.js)
+//   rivalOdds   papeletas en el sorteo de los rivales (0 = nunca les toca). Es un
+//               reparto muy ofensivo, para castigar a quien va de primero.
+// y un efecto:
+//   boost / star   segundos de turbo / de invencibilidad con turbo
+//   trap           deja una trampa detrás
+//   ink            mancha y frena a los que van delante
+//   lightning      encoge y frena a todos los demás
+//   shot           proyectil: { icon, speed (× la máxima), life (s), aim: "ahead" |
+//                  "leader" (sin aim va recto), spin: [jugador, rival] (s de trompo),
+//                  spread: desvíos laterales si lo lanza un jugador, sound }
 const POWERS = [
-  { id: "platano",  name: "PLÁTANO",          emoji: "🍌", color: "#f4d03f" },
-  { id: "verde",    name: "EMPANADA",         emoji: "🥟", color: "#e8720e" },
-  { id: "rojo",     name: "PANDEBONO",        emoji: "🥯", color: "#e0a62a" },
-  { id: "azul",     name: "BUÑUELO",          emoji: "🟤", color: "#e59412" },
-  { id: "turbo",    name: "VIVE 100",         emoji: "⚡", color: "#2e7d32" },
-  { id: "estrella", name: "CHONTADURO DORADO", emoji: "✨", color: "#ffd21a" },
-  { id: "rayo",     name: "REMPÁLAGO",         emoji: "⚡", color: "#f1c40f" },
-  { id: "blooper",  name: "BANDEJA PAISA",     emoji: "🍲", color: "#6f4e37" },
-  { id: "fuego",    name: "TRIPLE AREPA DE HUEVO", emoji: "🍳", color: "#e0a62a" },
+  { id: "platano",  name: "PLÁTANO",          emoji: "🍌", color: "#f4d03f", rivalOdds: 1, sound: "power", trap: true },
+  { id: "verde",    name: "EMPANADA",         emoji: "🥟", color: "#e8720e", rivalOdds: 1,
+    shot: { icon: "verde", speed: 1.6, life: 6, spin: [1.0, 1.3], sound: "shoot" } },
+  { id: "rojo",     name: "PANDEBONO",        emoji: "🥯", color: "#e0a62a", rivalOdds: 2,
+    shot: { icon: "rojo", speed: 1.6, life: 6, aim: "ahead", spin: [1.0, 1.3], sound: "shoot" } },
+  { id: "azul",     name: "BUÑUELO",          emoji: "🟤", color: "#e59412", rivalOdds: 2,
+    shot: { icon: "azul", speed: 1.9, life: 6, aim: "leader", spin: [1.4, 2.0], sound: "shoot" } },
+  { id: "turbo",    name: "VIVE 100",         emoji: "⚡", color: "#2e7d32", rivalOdds: 2, sound: "power", boost: 1.8 },
+  { id: "estrella", name: "CHONTADURO DORADO", emoji: "✨", color: "#ffd21a", rivalOdds: 0, sound: "star", star: 7 },
+  { id: "rayo",     name: "REMPÁLAGO",         emoji: "⚡", color: "#f1c40f", rivalOdds: 0, lightning: true },
+  { id: "blooper",  name: "BANDEJA PAISA",     emoji: "🍲", color: "#6f4e37", rivalOdds: 1, sound: "power", ink: true },
+  // Se lanzan tres arepas: cada proyectil usa el icono de una sola.
+  { id: "fuego",    name: "TRIPLE AREPA DE HUEVO", emoji: "🍳", color: "#e0a62a", rivalOdds: 1,
+    shot: { icon: "arepa", speed: 1.6, life: 3, spin: [1.0, 1.3], spread: [0, 4, -4], turn: 4, sound: "fire" } },
 ];

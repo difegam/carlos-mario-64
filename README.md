@@ -1,5 +1,7 @@
 # Carlos Mario 64 🏁
 
+![Carrera nocturna en Carlos Mario 64: un kart recoge una triple arepa de huevo y la lanza a un rival](promo/demo.gif)
+
 Un homenaje casero a **Mario Kart 64**, con personajes propios. Corre en el navegador y es **open source** (licencia [MIT](LICENSE)) — cualquiera puede jugarlo, modificarlo y aportar.
 
 ## 🎮 Cuatro formas de jugar
@@ -45,23 +47,101 @@ El proyecto está listo para desplegarse en **[Render](https://render.com)** (pl
 ## 🗺️ Estructura
 
 ```
-index.html          pantallas del juego
-style.css           estilos
-control-server.js   servidor Node: sirve el juego + puente WebSocket del control
-js/data.js          datos de los personajes
-js/track.js         definición de las pistas
-js/race.js          motor de la carrera (física, cámara, render en canvas)
-js/main.js          máquina de estados y navegación
-js/remote.js        control por celular (lado del juego)
-js/touch.js         controles táctiles para jugar en el celular
-control.html        página del mando (se abre en el celular)
-assets/             arte de personajes y UI
-sonidos/            música y efectos
+public/                   el juego (lo único que se despliega como estático)
+  index.html              pantallas del juego
+  style.css               estilos
+  control.html            página del mando (se abre en el celular)
+  js/data.js              datos de los personajes y poderes
+  js/track.js             definición de las pistas
+  js/sound.js             sonidos por nombre, voces, motor y música
+  js/gran-premio.js       puntos, parrilla y avance del campeonato
+  js/race-sim.js          reglas de la carrera (física, poderes, rivales); sin página ni WebGL
+  js/race-net.js          fotos de la carrera por red y predicción del invitado
+  js/race-effects.js      quién oye y ve cada cosa que pasa en la carrera
+  js/race.js              la carrera en pantalla (mundo, karts, cámaras, HUD)
+  js/characters3d.js      pilotos y karts en 3D
+  js/viewer3d.js          visor 3D de la selección de personajes
+  js/main.js              máquina de estados y navegación
+  js/online.js            partidas online
+  js/pad-keys.js          botones del mando -> teclas del juego (lo usan remote.js y touch.js)
+  js/remote.js            control por celular (lado del juego)
+  js/touch.js             controles táctiles para jugar en el celular
+  js/vendor/              librerías de terceros (three.js, QR)
+  assets/                 arte de personajes y UI
+  sonidos/                música y efectos
+control-server.js         servidor Node: sirve el juego + puente WebSocket
+relay-room.js             reglas de las salas (las usan los dos servidores)
+worker.js                 lo mismo para Cloudflare Workers (wrangler.jsonc)
+test/                     pruebas de las reglas (carrera, campeonato, salas)
+tools/                    herramientas de desarrollo (no se despliegan)
+.claude/skills/           guías para extender el juego
 ```
 
 ## 🤝 Contribuir
 
-Los *pull requests* son bienvenidos. Ideas abiertas: más mundos/pistas, nuevos ítems, oponentes con mejor IA, afinar la jugabilidad táctil.
+Los *pull requests* son bienvenidos.
+
+### 1. Preparar el entorno
+
+Haz un *fork* en GitHub y luego:
+
+```bash
+git clone https://github.com/TU-USUARIO/carlos-mario-64.git
+cd carlos-mario-64
+git switch -c mi-cambio
+npm start                 # http://localhost:8000
+```
+
+Solo necesitas Node.js 18 o superior. No hay dependencias que instalar. [ffmpeg](https://ffmpeg.org/download.html) solo hace falta para el recortador de audio y las pruebas.
+
+### 2. Qué puedes aportar
+
+Ideas abiertas: más mundos/pistas, nuevos ítems, oponentes con mejor IA, afinar la jugabilidad táctil.
+
+Para los cambios más comunes hay una guía (en inglés) con todos los archivos que debes tocar:
+
+| Quiero agregar | Guía |
+|---|---|
+| Un personaje | [character.md](.claude/skills/extend-game/references/character.md) |
+| Un mundo o pista | [world.md](.claude/skills/extend-game/references/world.md) |
+| Un poder | [power.md](.claude/skills/extend-game/references/power.md) |
+| Un sonido, voz o canción | [sound.md](.claude/skills/extend-game/references/sound.md) |
+
+Si usas Claude Code, carga estas guías con la *skill* `extend-game`.
+
+### 3. Herramientas
+
+```bash
+npm run clipper   # recortador de audio en http://127.0.0.1:4517
+npm run check     # revisa que personajes, poderes, mundos y sonidos estén completos
+npm test          # pruebas del juego y de las herramientas
+```
+
+En el recortador abres un audio largo, arrastras sobre la onda para marcar cada clip, eliges Voz / Efecto / Música y lo exportas directo a `public/sonidos`. El puerto se cambia con `CLIPPER_PORT`.
+
+### 4. Convenciones
+
+- Código, identificadores y textos en pantalla **en español**.
+- JavaScript de navegador sin paso de compilación ni dependencias de npm.
+- Si editas un `.js` o `style.css`, sube su número `?v=` en `public/index.html`; si no, el navegador usa la versión vieja.
+
+### 5. Antes de enviar
+
+- [ ] `npm run check` termina con 0 errores.
+- [ ] `npm test` pasa.
+- [ ] Probaste con teclado y en el celular.
+- [ ] Si cambiaste poderes o sonidos, probaste el modo online con dos pestañas.
+- [ ] Si el cambio se ve, adjuntas una captura.
+
+### 6. Enviar el pull request
+
+- Ábrelo contra la rama `main` de [`jorge45/carlos-mario-64`](https://github.com/jorge45/carlos-mario-64).
+- Un tema por *pull request*, y cuenta qué probaste.
+- Para los *commits* recomendamos el formato `tipo(alcance): resumen`, por ejemplo `fix(game): correct qr buttons online`.
+
+### 7. Derechos
+
+Usa solo audios e imágenes sobre los que tengas derechos. Tu aporte se publica bajo la licencia MIT. Esa licencia no cubre música de terceros ni la imagen de personas reales.
 
 ## 📄 Licencia
 

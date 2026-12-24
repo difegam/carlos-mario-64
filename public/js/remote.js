@@ -12,118 +12,7 @@
 (function () {
   "use strict";
 
-  // ---- ¿Estamos corriendo una carrera (no en menú ni en resultados)? ----
-  function isRacing() {
-    return (
-      typeof state !== "undefined" && state === "race" &&
-      typeof currentRace !== "undefined" && currentRace && !currentRace.finished
-    );
-  }
-
-  // ---- Mapeo de botón del control -> código(s) de tecla del juego ----
-  // Depende del slot del celular: J1 (slot 1) usa flechas + Espacio; J2 (slot 2)
-  // usa WASD + F. Así los dos celulares controlan karts distintos en pantalla
-  // dividida, y el juego (que lee teclas) no necesita saber nada del control.
-  function mapButton(button, slot) {
-    const K = (code, key) => ({ code, key });
-    const p2 = slot === 2;
-    if (isRacing()) {
-      if (p2) {
-        switch (button) {
-          case "UP":    return [K("KeyW", "w")];
-          case "DOWN":  return [K("KeyS", "s")];
-          case "LEFT":  return [K("KeyA", "a")];
-          case "RIGHT": return [K("KeyD", "d")];
-          case "A":     return [K("KeyW", "w")];   // acelerar
-          case "B":     return [K("KeyF", "f")];   // usar poder
-        }
-      } else {
-        switch (button) {
-          case "UP":    return [K("ArrowUp", "ArrowUp")];
-          case "DOWN":  return [K("ArrowDown", "ArrowDown")];
-          case "LEFT":  return [K("ArrowLeft", "ArrowLeft")];
-          case "RIGHT": return [K("ArrowRight", "ArrowRight")];
-          case "A":     return [K("ArrowUp", "ArrowUp")];   // acelerar
-          case "B":     return [K("Space", " ")];           // derrape / usar poder
-        }
-      }
-    } else {
-      // Menús, selección, resultados, standings…
-      // J2 usa WASD + F (confirmar) / G (volver), que main.js también entiende.
-      if (p2) {
-        switch (button) {
-          case "UP":    return [K("KeyW", "w")];
-          case "DOWN":  return [K("KeyS", "s")];
-          case "LEFT":  return [K("KeyA", "a")];
-          case "RIGHT": return [K("KeyD", "d")];
-          case "A":     return [K("KeyF", "f")];   // confirmar
-          case "B":     return [K("KeyG", "g")];   // volver
-        }
-      } else {
-        switch (button) {
-          case "UP":    return [K("ArrowUp", "ArrowUp")];
-          case "DOWN":  return [K("ArrowDown", "ArrowDown")];
-          case "LEFT":  return [K("ArrowLeft", "ArrowLeft")];
-          case "RIGHT": return [K("ArrowRight", "ArrowRight")];
-          case "A":     return [K("Enter", "Enter")];       // confirmar / avanzar
-          case "B":     return [K("Escape", "Escape")];     // volver
-        }
-      }
-    }
-    return [];
-  }
-
-  // ---- Conteo de referencias por código de tecla ----
-  // Varios botones pueden mapear a la misma tecla (p.ej. UP y A -> ArrowUp).
-  // Solo emitimos keydown al pasar de 0->1 y keyup al pasar de 1->0, para que
-  // soltar un botón no "suelte" una tecla que otro botón sigue manteniendo.
-  const codeCount = new Map();         // code -> nº de botones que la mantienen
-  const activeByButton = new Map();    // "slot:button" -> [descriptores] con los que bajó
-
-  function keyEvent(type, d) {
-    const ev = new KeyboardEvent(type, {
-      code: d.code,
-      key: d.key,
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(ev);
-  }
-
-  function pressButton(button, slot) {
-    const bkey = (slot || 1) + ":" + button;
-    if (activeByButton.has(bkey)) return; // ya estaba abajo
-    const descs = mapButton(button, slot || 1);
-    activeByButton.set(bkey, descs);
-    for (const d of descs) {
-      const n = (codeCount.get(d.code) || 0) + 1;
-      codeCount.set(d.code, n);
-      if (n === 1) keyEvent("keydown", d);
-    }
-  }
-
-  function releaseButton(button, slot) {
-    const bkey = (slot || 1) + ":" + button;
-    const descs = activeByButton.get(bkey);
-    if (!descs) return;
-    activeByButton.delete(bkey);
-    for (const d of descs) {
-      const n = (codeCount.get(d.code) || 1) - 1;
-      if (n <= 0) {
-        codeCount.delete(d.code);
-        keyEvent("keyup", d);
-      } else {
-        codeCount.set(d.code, n);
-      }
-    }
-  }
-
-  function releaseAll() {
-    Array.from(activeByButton.keys()).forEach((bkey) => {
-      const idx = bkey.indexOf(":");
-      releaseButton(bkey.slice(idx + 1), Number(bkey.slice(0, idx)));
-    });
-  }
+  const { press: pressButton, release: releaseButton, releaseAll } = createPadKeys();
 
   // =========================================================================
   //  WebSocket (rol "game")
@@ -231,7 +120,7 @@
     // Botón para desbloquear el audio del juego (requiere un click real en el PC)
     const soundBtn = panel.querySelector("#remote-sound");
     soundBtn.addEventListener("click", () => {
-      if (window.unlockAllAudio) window.unlockAllAudio();
+      Sound.unlock();
       soundBtn.textContent = "🔊 Sonido activado";
       soundBtn.classList.add("done");
       setTimeout(() => { soundBtn.style.display = "none"; }, 1400);

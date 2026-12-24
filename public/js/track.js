@@ -2,8 +2,9 @@
 // Cada mundo define sus puntos de control (curva cerrada Catmull-Rom en XZ,
 // con 'y' para lomas y bajadas), su ancho de carretera, su tema de colores y
 // sus adornos especiales (túneles, estatuas, colinas, edificios).
+// musicVolume: los mundos 2 y 3 van más bajos para no tapar efectos y voces.
 //
-// Globals mutables que consume race.js: TRACK_CURVE, TRACK_LENGTH,
+// Globals mutables que consume race.js para dibujar: TRACK, TRACK_LENGTH,
 // ROAD_WIDTH, ROAD_HALF, WORLD. Se cambian con setWorld(i).
 
 // ---------- Definición de los tres mundos ----------
@@ -13,6 +14,7 @@ const WORLDS = [
     id: "carlosmario",
     name: "COLOMBIA CITY",
     subtitle: "COLOMBIA CITY",
+    musicVolume: 0.5,
     roadWidth: 34,
     build: function () {
       const pts = [];
@@ -30,7 +32,6 @@ const WORLDS = [
       hemi: [0xffffff, 0x557733],
       grass: ["#3f9e3f", "#46ab46"],
       wall: ["#f4c20d", "#1d4ed8"],   // bloques azul/amarillo
-      pano: "hills",
     },
     features: {},
   },
@@ -40,6 +41,7 @@ const WORLDS = [
     id: "lomas",
     name: "MUNDO 2",
     subtitle: "LOMAS Y TÚNELES",
+    musicVolume: 0.3,
     roadWidth: 36,
     build: function () {
       const pts = [];
@@ -62,7 +64,6 @@ const WORLDS = [
       hemi: [0xfff3c4, 0x6b8f3a],
       grass: ["#4fb24a", "#58c152"],
       wall: ["#e84d3d", "#2f8f36"],             // bloques rojo/verde
-      pano: "bighills",
     },
     features: {
       // túneles: tramos (u0..u1) donde la pista pasa bajo una bóveda
@@ -76,6 +77,7 @@ const WORLDS = [
     id: "estadio",
     name: "MUNDO 3",
     subtitle: "ESTADIO DE LAS ESTATUAS",
+    musicVolume: 0.3,
     roadWidth: 38,
     // Trazado complejo inspirado en el mapa: horquillas, eses y rectas.
     // Algunos puntos llevan altura (y) para formar RAMPAS con salto.
@@ -110,7 +112,6 @@ const WORLDS = [
       hemi: [0xffffff, 0x4f6a44],
       grass: ["#49ab49", "#57bb57"],
       wall: ["#ffffff", "#e23b3b"],             // vallas rojo/blanco
-      pano: "city",
     },
     features: {
       // estatuas DORADAS grandes, junto a la pista para que se vean al pasar
@@ -130,6 +131,7 @@ const WORLDS = [
     id: "navidad",
     name: "MUNDO 4",
     subtitle: "NAVIDAD COLOMBIANA",
+    musicVolume: 0.5,
     roadWidth: 36,
     // Pueblo de montaña en diciembre: subidas y bajadas EMPINADAS.
     build: function () {
@@ -152,7 +154,6 @@ const WORLDS = [
       hemi: [0x2a3a66, 0x0a0c16],                 // luna tenue arriba, suelo oscuro
       grass: ["#16311d", "#1b3b24"],              // césped oscuro de noche
       wall: ["#c81d25", "#1f8a3b"],               // vallas rojo/verde navidad
-      pano: "night",
       night: true,
     },
     features: {
@@ -172,37 +173,55 @@ const WORLDS = [
 ];
 
 // ---------- Estado activo (lo que lee race.js) ----------
-let WORLD = WORLDS[0];
-let ROAD_WIDTH = WORLD.roadWidth;
-let ROAD_HALF = ROAD_WIDTH / 2;
-let TRACK_CURVE = new THREE.CatmullRomCurve3(WORLD.build(), true, "catmullrom", 0.5);
-let TRACK_LENGTH = TRACK_CURVE.getLength();
+// Un circuito ya construido: su curva, sus medidas y su mundo. Quien guarda uno
+// (la simulación de una carrera) no se entera si luego se cambia el mundo activo.
+function createTrack(index) {
+  const world = WORLDS[((index % WORLDS.length) + WORLDS.length) % WORLDS.length];
+  const curve = new THREE.CatmullRomCurve3(world.build(), true, "catmullrom", 0.5);
 
-// Cambia el mundo activo (0..2) y reconstruye la curva global.
+  // Posición y marco de referencia en el parámetro u (0..1).
+  // pos incluye la altura (y) para las lomas; la normal es horizontal.
+  function frame(u) {
+    u = ((u % 1) + 1) % 1;
+    const pos = curve.getPointAt(u);
+    const tangent = curve.getTangentAt(u).normalize();
+    const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+    return { pos, tangent, normal };
+  }
+
+  // Punto a 'lateral' unidades del centro de la pista en u (+ derecha, - izquierda)
+  function point(u, lateral) {
+    const f = frame(u);
+    return {
+      f, x: f.pos.x + f.normal.x * lateral, y: f.pos.y, z: f.pos.z + f.normal.z * lateral,
+    };
+  }
+
+  return { world, curve, frame, point, length: curve.getLength(), half: world.roadWidth / 2 };
+}
+
+let TRACK, WORLD, ROAD_WIDTH, ROAD_HALF, TRACK_LENGTH;
+
+// Cambia el circuito activo (el que dibujan race.js y las vistas previas).
 function setWorld(index) {
-  WORLD = WORLDS[((index % WORLDS.length) + WORLDS.length) % WORLDS.length];
+  TRACK = createTrack(index);
+  WORLD = TRACK.world;
   ROAD_WIDTH = WORLD.roadWidth;
-  ROAD_HALF = ROAD_WIDTH / 2;
-  TRACK_CURVE = new THREE.CatmullRomCurve3(WORLD.build(), true, "catmullrom", 0.5);
-  TRACK_LENGTH = TRACK_CURVE.getLength();
+  ROAD_HALF = TRACK.half;
+  TRACK_LENGTH = TRACK.length;
   return WORLD;
 }
+setWorld(0);
 
-// Posición y marco de referencia en el parámetro u (0..1).
-// pos incluye la altura (y) para las lomas; la normal es horizontal.
-function trackFrame(u) {
-  u = ((u % 1) + 1) % 1;
-  const pos = TRACK_CURVE.getPointAt(u);
-  const tangent = TRACK_CURVE.getTangentAt(u).normalize();
-  const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
-  return { pos, tangent, normal };
-}
+// Atajos sobre el circuito activo
+function trackFrame(u) { return TRACK.frame(u); }
+function trackPoint(u, lateral) { return TRACK.point(u, lateral); }
 
 // Puntos 2D (XZ) para dibujar el minimapa
 function minimapPoints(samples = 120) {
   const arr = [];
   for (let i = 0; i <= samples; i++) {
-    const p = TRACK_CURVE.getPointAt(i / samples);
+    const p = TRACK.curve.getPointAt(i / samples);
     arr.push({ x: p.x, z: p.z });
   }
   return arr;

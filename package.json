@@ -4,7 +4,10 @@
   "description": "Un homenaje casero a Mario Kart 64 con personajes propios. Corre en el navegador; control por teclado, por celular (como mando) o directamente táctil en el celular.",
   "license": "MIT",
   "scripts": {
-    "start": "node control-server.js"
+    "start": "node control-server.js",
+    "clipper": "node tools/clipper/server.mjs",
+    "check": "node .claude/skills/extend-game/scripts/check.mjs",
+    "test": "node --test tools/clipper/test.mjs tools/check.test.mjs test/*.test.mjs"
   },
   "engines": {
     "node": ">=18"

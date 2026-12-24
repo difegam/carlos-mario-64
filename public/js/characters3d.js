@@ -24,11 +24,11 @@ const Characters3D = (() => {
     },
     jijiji: {
       face: [174, 40, 163, 57], hair: "#241a15", style: "short",
-      hairline: [44, 4, -30], volume: 0.06, sweep: 0.45, outfit: { base: "#eceae4", collar: true },
+      hairline: [44, 4, -30], volume: 0.06, sweep: 0.45, outfit: { base: "#eceae4", collar: true, shortSleeves: true },
     },
     jmario: {
       face: [170, 24, 164, 58], hair: "#6b5d52", style: "bald",
-      hairline: [90, 8, -28], outfit: { base: "#17171a" }, glasses: true,
+      hairline: [90, 8, -28], outfit: { base: "#17171a", shortSleeves: true }, glasses: true,
     },
     elnuevorey: {
       face: [185, 46, 150, 50], hair: "#3a2416", style: "short", child: true,
@@ -478,8 +478,7 @@ const Characters3D = (() => {
       ball(group, sleeve, 0.2, s * 0.43, 1.65, -0.4);
       const elbow = [s * 0.62, 1.3, -0.08];
       limb(group, sleeve, [[s * 0.44, 1.66, -0.4], [s * 0.6, 1.47, -0.28], elbow], 0.14);
-      const shortSleeve = look.child ? false : o.base === "#eceae4" || o.base === "#17171a";
-      limb(group, shortSleeve ? skin : sleeve, [elbow, [s * 0.5, 1.27, 0.24], [s * 0.34, 1.38, 0.52]], 0.105);
+      limb(group, o.shortSleeves ? skin : sleeve, [elbow, [s * 0.5, 1.27, 0.24], [s * 0.34, 1.38, 0.52]], 0.105);
       // mano con pulgar y dedos cerrados sobre el volante
       ball(group, skin, 0.14, s * 0.33, 1.4, 0.58, 0.95, 1.05, 0.9);
       ball(group, skin, 0.065, s * 0.24, 1.48, 0.55);
@@ -548,6 +547,7 @@ const Characters3D = (() => {
         const a = (i / 5) * Math.PI * 2;
         add(w, boltGeo, metal, s * 0.11, Math.sin(a) * 0.15, Math.cos(a) * 0.15);
       }
+      bake(w, []);   // antes de colocarla: 8 mallas -> 3 (una por material)
       w.position.set(s * 1.02, 0.43, z);
       group.add(w);
       const fender = add(group, fenderGeo, black, s * 1.02, 0.43, z);
@@ -566,14 +566,22 @@ const Characters3D = (() => {
       meshes.push(o);
     });
     meshes.forEach((m) => {
-      const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-      g.applyMatrix4(m.matrixWorld);
+      const g = m.geometry.clone().applyMatrix4(m.matrixWorld);
       if (!buckets.has(m.material)) buckets.set(m.material, []);
       buckets.get(m.material).push(g);
       m.removeFromParent();
     });
     buckets.forEach((geos, material) => {
       const merged = new THREE.BufferGeometry();
+      const indices = [];
+      let base = 0;
+      geos.forEach((g) => {
+        const n = g.attributes.position.count;
+        if (g.index) for (const i of g.index.array) indices.push(base + i);
+        else for (let i = 0; i < n; i++) indices.push(base + i);
+        base += n;
+      });
+      merged.setIndex(indices);
       ["position", "normal", "uv"].forEach((name) => {
         const size = name === "uv" ? 2 : 3;
         const out = new Float32Array(geos.reduce((n, g) => n + g.attributes.position.count * size, 0));

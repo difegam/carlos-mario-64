@@ -41,75 +41,7 @@
   }, { passive: false });
   document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
 
-  // ---- ¿Estamos corriendo una carrera (no en menú ni en resultados)? ----
-  function isRacing() {
-    // Online: la carrera vive en __netRace, no en currentRace.
-    if (window.OnlineRace && window.OnlineRace.active &&
-        window.__netRace && !window.__netRace.finished) {
-      return true;
-    }
-    return (
-      typeof state !== "undefined" && state === "race" &&
-      typeof currentRace !== "undefined" && currentRace && !currentRace.finished
-    );
-  }
-
-  // ---- Mapeo botón -> código(s) de tecla del juego (Jugador 1) ----
-  function mapButton(button) {
-    const K = (code, key) => ({ code, key });
-    if (isRacing()) {
-      switch (button) {
-        case "UP":    return [K("ArrowUp", "ArrowUp")];
-        case "DOWN":  return [K("ArrowDown", "ArrowDown")];
-        case "LEFT":  return [K("ArrowLeft", "ArrowLeft")];
-        case "RIGHT": return [K("ArrowRight", "ArrowRight")];
-        case "A":     return [K("ArrowUp", "ArrowUp")];   // acelerar
-        case "B":     return [K("Space", " ")];           // derrape / poder
-      }
-    } else {
-      switch (button) {
-        case "UP":    return [K("ArrowUp", "ArrowUp")];
-        case "DOWN":  return [K("ArrowDown", "ArrowDown")];
-        case "LEFT":  return [K("ArrowLeft", "ArrowLeft")];
-        case "RIGHT": return [K("ArrowRight", "ArrowRight")];
-        case "A":     return [K("Enter", "Enter")];       // confirmar
-        case "B":     return [K("Escape", "Escape")];     // volver
-      }
-    }
-    return [];
-  }
-
-  // ---- Conteo de referencias por código (varios botones -> misma tecla) ----
-  const codeCount = new Map();
-  const activeByButton = new Map();
-
-  function keyEvent(type, d) {
-    window.dispatchEvent(new KeyboardEvent(type, {
-      code: d.code, key: d.key, bubbles: true, cancelable: true,
-    }));
-  }
-
-  function pressButton(button) {
-    if (activeByButton.has(button)) return;
-    const descs = mapButton(button);
-    activeByButton.set(button, descs);
-    for (const d of descs) {
-      const n = (codeCount.get(d.code) || 0) + 1;
-      codeCount.set(d.code, n);
-      if (n === 1) keyEvent("keydown", d);
-    }
-  }
-
-  function releaseButton(button) {
-    const descs = activeByButton.get(button);
-    if (!descs) return;
-    activeByButton.delete(button);
-    for (const d of descs) {
-      const n = (codeCount.get(d.code) || 1) - 1;
-      if (n <= 0) { codeCount.delete(d.code); keyEvent("keyup", d); }
-      else codeCount.set(d.code, n);
-    }
-  }
+  const { press: pressButton, release: releaseButton } = createPadKeys();
 
   // =========================================================================
   //  Botones en pantalla
@@ -166,10 +98,6 @@
       touch-action: none;
     }
     #t-stick.active .knob { background: rgba(255, 215, 0, 0.5); }
-
-    @media (orientation: portrait) {
-      #touch-pad { display: block; }
-    }
   `;
   document.head.appendChild(style);
 

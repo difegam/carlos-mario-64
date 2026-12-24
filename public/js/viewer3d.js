@@ -17,6 +17,7 @@
 
   let renderer, scene, camera, kart, index = 0, raf = 0, dragX = null, auto = true;
   let angle = 0.5, lookY = 1.7, dist = 9;
+  let lastW = 0, lastH = 0;
   const cache = new Map();
 
   function setup() {
@@ -55,9 +56,12 @@
     raf = requestAnimationFrame(frame);
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    if (w !== lastW || h !== lastH) {
+      lastW = w; lastH = h;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
     if (auto) angle += 0.008;
     const d = dist * Math.max(1, 0.95 / camera.aspect); // pantallas verticales
     camera.position.set(Math.sin(angle) * d, lookY + d * 0.13, Math.cos(angle) * d);
