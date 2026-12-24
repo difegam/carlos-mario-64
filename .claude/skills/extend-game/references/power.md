@@ -23,6 +23,22 @@ Ids `verde`, `rojo`, `azul` are legacy names for the food projectiles; do not re
 2. If something is seen or heard, `this._emit("<kind>", { who })` and add `<kind>` to `RACE_EFFECTS` in `public/js/race-effects.js`. `who` is the player index (or list) concerned; leave it out if everyone should perceive it.
 3. Add the effect's name to `EFFECTS` in `scripts/check.mjs`, and a case to `test/race.test.mjs`. `test/load-game.mjs` has the helpers: `race()` builds a simulation, `power(id)` gets an entry, `seeded(n)` gives repeatable randomness.
 
+### If the effect lasts some time
+
+A new timer on a racer also needs, in `race-sim.js`:
+
+- its initial value in `_buildRacers` (players and rivals)
+- a countdown in `_tickPlayer` (players) **and** in `_stepRivals` (rivals)
+- its own call in `step()` if it keeps acting on others while it lasts
+- a decision on whether the police checkpoint (`_stepRetenes`) cancels it
+
+Anything that changes how a player's kart moves goes in `_drive`, so the guest's `predict()` applies it too. Send the timer in `race-net.js` (`snapshotOf`) and restore it in `_applyMods`.
+
+### Banners and rival sounds
+
+- `use` is emitted only for human players, so a rival using the power is silent and unannounced. Emit your own event if everyone should notice.
+- Draw a banner with `out.banner(text, color)` in `RACE_EFFECTS`. Online, `RaceEffects._perform` already adds a "💥 name" banner on every `use`; add your id to the `rayo` exception there if your power has its own.
+
 ## Online
 
 The host runs the simulation. Guests get state in snapshots and the emitted events once each, so nothing extra is needed for sounds and flashes. New **state** that guests must see has to be added to `snapshotOf` and `RaceReplica` in `public/js/race-net.js`; do not carry state in an event.
