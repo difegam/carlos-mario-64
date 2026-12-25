@@ -33,6 +33,8 @@ function snapshotOf(sim) {
     if (P.slow > 0) o.sl = r2(P.slow);
     if (P.shrink > 0) o.sh = r2(P.shrink);
     if (P.spin > 0) o.sp = r2(P.spin);
+    if (P.draft > 0) o.dr = r2(P.draft);
+    if (P.drift) o.dv = [P.drift.dir, r2(P.drift.t)];
     if (P.reten) o.rt = Math.max(0.01, r2(P.reten.dur - P.reten.t));
     return o;
   });
@@ -83,6 +85,9 @@ class RaceReplica {
       const P = sim.players[i];
       P.laps = pm.l;
       P.heldPower = POWERS.find((p) => p.id === pm.h) || null;
+      if (P === own && predicting) return;   // su derrape lo predice él
+      P.draft = pm.dr || 0;
+      P.drift = pm.dv ? { dir: pm.dv[0], t: pm.dv[1] } : null;
     });
 
     this._applyMods(mine);
@@ -143,6 +148,7 @@ class RaceReplica {
     const P = this.own;
     P.boost = pm.bo || 0; P.star = pm.st || 0; P.slow = pm.sl || 0; P.shrink = pm.sh || 0;
     P.spin = pm.sp || 0;
+    P.draft = pm.dr || 0;   // la carga del rebufo solo la calcula el anfitrión
     P.reten = pm.rt ? { t: 0, dur: pm.rt + 1 } : null;   // lo suelta la foto, no el reloj local
   }
 

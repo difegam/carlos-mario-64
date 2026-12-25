@@ -316,3 +316,116 @@ test("el bonice va por el que va delante", () => {
   sim._usePower(a);
   assert.equal(sim.projectiles[0].target, b);
 });
+
+// Deja a P pegado detrás de un rival durante s segundos, a fondo.
+const rebufo = (s, { atras = 12, lado = 0 } = {}) => {
+  const sim = race();
+  const P = sim.players[0], lider = sim.rivals[0];
+  P.speed = 70;
+  for (let t = 0; t < s; t += DT) {
+    put(sim, P, 0.5, 0);
+    put(sim, lider, 0.5 + atras / sim.track.length, lado);
+    sim._stepRebufo(DT);
+  }
+  return sim;
+};
+
+test("rebufo: 1,5 s detrás de otro kart dan un turbo corto", () => {
+  assert.equal(rebufo(1.3).players[0].boost, 0);
+  const sim = rebufo(1.6);
+  assert.ok(sim.players[0].boost > 0);
+  assert.ok(kinds(sim).includes("rebufo"));
+});
+
+test("rebufo: no cuenta de lado, de lejos ni por delante", () => {
+  for (const hueco of [{ lado: 8 }, { atras: 60 }, { atras: -12 }]) {
+    assert.equal(rebufo(2, hueco).players[0].boost, 0, JSON.stringify(hueco));
+  }
+});
+
+test("rebufo: el invitado recibe la carga y el turbo en la foto", () => {
+  const host = rebufo(1);
+  const guest = race();
+  const replica = new game.RaceReplica(guest, 0);
+  replica.receive(game.snapshotOf(host), 0);
+  replica.step(DT, 0, GAS);
+  assert.ok(guest.players[0].draft > 0.9);
+});
+
+const DERRAPE = { ...GAS, right: true, use: true };
+// Corre s segundos con la misma entrada, centrando el kart para no tocar la valla.
+const rueda = (sim, input, s) => {
+  const P = sim.players[0];
+  for (let i = 0; i < Math.round(s / DT); i++) { P.lateral = 0; sim.step(DT, [input]); }
+  return sim;
+};
+const lanzado = () => {
+  const sim = race();
+  sim.players[0].speed = 70;
+  sim.players[0].salidaHecha = true;
+  sim._stepRetenes = () => {};
+  sim._stepAggression = () => {};
+  sim._stepCollisions = () => {};
+  return sim;
+};
+const derrapes = (sim) => sim.takeEvents().filter((e) => e.k === "derrape").map((e) => e.nivel);
+
+test("derrape: B girando derrapa y da un turbo al segundo y otro a los tres", () => {
+  const sim = lanzado();
+  assert.deepEqual(derrapes(rueda(sim, DERRAPE, 0.9)), []);
+  assert.equal(sim.players[0].drift.dir, 1);
+  assert.deepEqual(derrapes(rueda(sim, DERRAPE, 0.3)), [1]);
+  assert.deepEqual(derrapes(rueda(sim, DERRAPE, 2)), [2]);
+  assert.deepEqual(derrapes(rueda(sim, DERRAPE, 2)), []);
+});
+
+test("derrape: girando no gasta el poder; derecho sí lo usa y no derrapa", () => {
+  const sim = lanzado();
+  const P = sim.players[0];
+  P.heldPower = power("turbo");
+  rueda(sim, DERRAPE, 0.2);
+  assert.ok(P.heldPower && P.drift);
+  rueda(sim, GAS, 0.1);
+  assert.equal(P.drift, null);
+  rueda(sim, use, 0.1);
+  assert.equal(P.heldPower, null);
+  rueda(sim, DERRAPE, 0.2);   // mismo pulso: sigue hundido tras usar el poder
+  assert.equal(P.drift, null);
+});
+
+test("derrape: sin gas no frena; frenar, ir lento o la valla lo cortan", () => {
+  const sim = rueda(lanzado(), { ...DERRAPE, accel: false }, 0.5);
+  assert.equal(sim.players[0].speed, 70);
+  assert.equal(rueda(sim, { ...DERRAPE, brake: true, accel: false }, 0.1).players[0].drift, null);
+  const lento = lanzado();
+  lento.players[0].speed = 10;
+  assert.equal(rueda(lento, { ...DERRAPE, accel: false }, 0.1).players[0].drift, null);
+  const valla = lanzado();
+  rueda(valla, DERRAPE, 0.5);
+  valla.players[0].lateral = 999;
+  valla.step(DT, [DERRAPE]);
+  assert.equal(valla.players[0].drift, null);
+});
+
+test("derrape: la predicción del invitado mueve el kart igual que el anfitrión", () => {
+  const host = lanzado(), guest = lanzado();
+  const a = host.players[0], b = guest.players[0];
+  for (let i = 0; i < 90; i++) {
+    const input = i < 45 ? DERRAPE : { ...DERRAPE, right: false, left: true };
+    host.step(DT, [input]);
+    guest.predict(b, input, DT);
+  }
+  for (const k of ["u", "lateral", "speed", "steerYaw"]) assert.ok(Math.abs(a[k] - b[k]) < 1e-9, k);
+  assert.deepEqual(b.drift, a.drift);
+});
+
+test("derrape: los demás invitados ven las chispas", () => {
+  const host = race({ players: ["betty", "gallo"] });
+  host.players[0].speed = 70;
+  rueda(host, DERRAPE, 0.5);
+  const guest = race({ players: ["betty", "gallo"] });
+  const replica = new game.RaceReplica(guest, 1);
+  replica.receive(game.snapshotOf(host), 0);
+  replica.step(DT, 0, GAS);
+  assert.equal(guest.players[0].drift.dir, 1);
+});

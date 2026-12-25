@@ -38,6 +38,14 @@ const RETEN_FIRST = 3.2, RETEN_AGAIN = 1.0;   // segundos
 const RETEN_WARN = 140;
 // Turbo de salida: pisar el acelerador justo en verde. [antes de (s), turbo (s)]
 const SALIDA = [[0.3, 1.2], [0.5, 0.6]];
+// Rebufo: seguir de cerca a otro kart DRAFT_TIME s da un turbo corto.
+const DRAFT_TIME = 1.5, DRAFT_BOOST = 1.2;   // segundos
+const DRAFT_GAP = [3, 26];                   // distancia por delante, unidades
+const DRAFT_WIDTH = 3.5;                     // desvío lateral máximo
+// Derrape: B hundido y girando. No pierde velocidad sin gas y da un turbo corto
+// al llegar a cada marca. [segundos derrapando, turbo (s)]
+const DERRAPES = [[1, 0.4], [3, 0.8]];
+const DRIFT_MIN_SPEED = MAX_SPEED * 0.5;
 const RETEN_SPOTS = [
   { u: 0.22, lateral: 0 },
   { u: 0.40, lateral: -9 },
@@ -145,11 +153,10 @@ class RaceSim {
         this._coast(P, dt);   // tras la meta sigue rodando
       } else {
         this._salida(P, input);
+        const dispara = this._botonB(P, input);
         this._drive(P, input, dt);
         this._countLap(P);
-        // el poder se usa al PULSAR, no mientras se mantiene
-        if (input.use && !P.useHeld) this._usePower(P);
-        P.useHeld = input.use;
+        if (dispara) this._usePower(P);
       }
       this._tickPlayer(P, dt);
     });
@@ -158,6 +165,7 @@ class RaceSim {
 
     this._place();
     // Desde aquí se comparan posiciones: van las de este paso.
+    this._stepRebufo(dt);
     this._stepRetenes();
     this._stepVendedoresCruce();
     this._stepItems(dt);
@@ -179,6 +187,7 @@ class RaceSim {
   // Un paso SOLO del propio kart: la predicción del invitado online. No cuenta
   // vueltas ni usa poderes, eso lo decide el anfitrión.
   predict(P, input, dt) {
+    this._botonB(P, input);
     this._drive(P, input, dt);
     if (P.u >= 1) { P.u -= 1; P.lastU = P.u; }
     this._tickPlayer(P, dt);
@@ -237,7 +246,7 @@ class RaceSim {
         u, lastU: u, lateral: place % 2 === 0 ? -5.5 : 5.5, laps: 0, progress: 0,
         speed: 0, heading: 0, steerYaw: 0, wheelSteer: 0, air: null,
         heldPower: null, boost: 0, star: 0, slow: 0, shrink: 0, spin: 0, spinAngle: 0,
-        shake: 0, reten: null, retenCd: 0, retenCount: 0, useHeld: false,
+        shake: 0, reten: null, retenCd: 0, retenCount: 0, useHeld: false, draft: 0, drift: null, powerPress: false,
         finished: false, finishOrder: 0, pos: null, xz: null, pose: null,
       };
     };
@@ -281,6 +290,7 @@ class RaceSim {
     if (P.reten) {
       P.reten.t += dt;
       P.speed = 0;
+      P.drift = null;
       if (P.reten.t >= P.reten.dur) {
         P.reten = null;
         P.retenCd = 4.0;   // no vuelve a caer en el mismo retén al arrancar
@@ -288,6 +298,11 @@ class RaceSim {
       return;
     }
     if (P.retenCd > 0) P.retenCd -= dt;
+
+    let steer = 0;
+    if (input.left) steer -= 1;
+    if (input.right) steer += 1;
+    this._derrape(P, input, steer, dt);   // antes de la velocidad: derrapando no frena
 
     const boosting = P.boost > 0 || P.star > 0;
     let maxSpeed = MAX_SPEED;
@@ -297,14 +312,14 @@ class RaceSim {
     if (boosting) P.speed += ACCEL * 1.6 * dt;
     else if (input.accel) P.speed += ACCEL * dt;
     else if (input.brake) P.speed -= BRAKE * dt;
-    else P.speed -= ACCEL * 0.45 * dt;
+    else if (!P.drift) P.speed -= ACCEL * 0.45 * dt;
     P.speed = Math.max(0, Math.min(maxSpeed, P.speed));
 
     const speedPct = P.speed / MAX_SPEED;
-    let steer = 0;
-    if (input.left) steer -= 1;
-    if (input.right) steer += 1;
-    P.lateral += steer * STEER * speedPct * dt;
+    // derrapando: el sentido queda fijo; girar hacia él cierra la curva y en
+    // contra la abre
+    const giro = P.drift ? P.drift.dir * 0.8 + steer * 0.5 : steer;
+    P.lateral += giro * STEER * speedPct * dt;
 
     // fuerza centrífuga hacia afuera en las curvas (suave y escalada por dt,
     // para que el volante siempre domine y no te empuje a un lado solo)
@@ -314,6 +329,7 @@ class RaceSim {
     const LIMIT = this.track.half + WALL_MARGIN;
     if (P.lateral > LIMIT || P.lateral < -LIMIT) {
       P.lateral = Math.max(-LIMIT, Math.min(LIMIT, P.lateral));
+      P.drift = null;
       if (P.speed > MAX_SPEED * 0.35) { P.speed *= Math.exp(-WALL_DRAG * dt); P.shake = Math.max(P.shake, 0.06); }
     }
     // inclinación del cuerpo (lean) hacia la curva, más marcada.
@@ -321,7 +337,8 @@ class RaceSim {
     // sentido real del giro (izquierda = se angula a la izquierda en pantalla).
     P.heading += ((-steer * 0.5 * speedPct) - P.heading) * Math.min(1, dt * 8);
     // GIRO VISUAL (yaw): el kart se angula al volante, como un carro de verdad
-    const targetYaw = -steer * 0.58 * (0.35 + 0.65 * speedPct);
+    const targetYaw = P.drift ? -giro * 0.3 - P.drift.dir * 0.55
+      : -steer * 0.58 * (0.35 + 0.65 * speedPct);
     P.steerYaw += (targetYaw - P.steerYaw) * Math.min(1, dt * 8);
     // ruedas delanteras giran con el volante
     P.wheelSteer += (-steer * 0.55 - P.wheelSteer) * Math.min(1, dt * 12);
@@ -340,6 +357,40 @@ class RaceSim {
     }
     P.lastU = P.u;
     P.u += (P.speed * dt) / this.track.length;
+  }
+
+  _puedeDerrapar(P, input) {
+    return input.left !== input.right && !input.brake && !P.reten && P.spin <= 0
+      && P.speed > DRIFT_MIN_SPEED;
+  }
+
+  // B: pulsado derecho usa el poder; mantenido y girando, derrapa. true = usar el
+  // poder. Anfitrión e invitado la llaman igual, antes de _drive.
+  _botonB(P, input) {
+    const pulsa = input.use && !P.useHeld;
+    P.useHeld = input.use;
+    if (!input.use) { P.powerPress = false; return false; }
+    if (!pulsa || !P.heldPower || this._puedeDerrapar(P, input)) return false;
+    P.powerPress = true;   // esta pulsación ya se gastó: no empieza un derrape
+    return true;
+  }
+
+  _derrape(P, input, steer, dt) {
+    if (!input.use || input.brake || P.spin > 0 || P.speed <= DRIFT_MIN_SPEED) {
+      P.drift = null;
+      return;
+    }
+    if (!P.drift) {
+      if (!P.powerPress && steer) P.drift = { dir: steer, t: 0 };
+      return;
+    }
+    const antes = P.drift.t;
+    P.drift.t += dt;
+    DERRAPES.forEach(([marca, turbo], i) => {
+      if (antes >= marca || P.drift.t < marca) return;
+      P.boost = Math.max(P.boost, turbo);
+      this._emit("derrape", { who: P.index, nivel: i + 1 });
+    });
   }
 
   // Cuenta solo la primera pisada: quien ya venía acelerando tiene que soltar.
@@ -361,6 +412,7 @@ class RaceSim {
     if (P.laps < this.totalLaps) return;
     P.laps = this.totalLaps - 1;   // sigue rodando en su última vuelta
     P.finished = true;
+    P.drift = null;
     P.finishOrder = ++this._finishSeq;
     if (this.over) this.phase = "finished";
     this._emit("finish", { who: P.index, order: this.standings().map((r) => r.character.id) });
@@ -394,6 +446,24 @@ class RaceSim {
     if (!ramps || !(r.speed > MAX_SPEED * 0.3)) return false;
     const nextU = r.u + (r.speed * dt) / this.track.length;
     return ramps.some((ramp) => crossedU(r.lastU, nextU, ramp));
+  }
+
+  // Solo los jugadores cogen rebufo: los rivales ya corren más que ellos.
+  _stepRebufo(dt) {
+    for (const P of this.players) {
+      const pega = !P.finished && !P.reten && P.spin <= 0 && P.boost <= 0
+        && P.speed > MAX_SPEED * 0.6 && this.racers.some((r) => {
+          if (r === P || Math.abs(r.lateral - P.lateral) > DRAFT_WIDTH) return false;
+          const gap = (((r.u - P.u) % 1 + 1) % 1) * this.track.length;
+          return gap > DRAFT_GAP[0] && gap < DRAFT_GAP[1];
+        });
+      // salirse un instante no la borra: se descarga al doble de velocidad
+      P.draft = Math.max(0, P.draft + (pega ? dt : -2 * dt));
+      if (P.draft < DRAFT_TIME) continue;
+      P.draft = 0;
+      P.boost = DRAFT_BOOST;
+      this._emit("rebufo", { who: P.index });
+    }
   }
 
   // ---------------- Rivales ----------------
