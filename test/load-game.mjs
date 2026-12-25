@@ -13,7 +13,8 @@ const source = files.map((f) => fs.readFileSync(path.join(js, f + ".js"), "utf8"
 
 export const game = vm.runInThisContext(`(THREE) => { ${source}
   return { CHARACTERS, POWERS, WORLDS, MAX_SPEED, createTrack, GranPremio, RaceSim,
-    snapshotOf, RaceReplica, RaceEffects, RACE_EFFECTS };
+    snapshotOf, RaceReplica, RaceEffects, RACE_EFFECTS,
+    ghostPose, validRun, bestRun, GHOST_STEP };
 }`)(THREE);
 
 // Azar repetible

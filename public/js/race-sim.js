@@ -8,6 +8,7 @@
 //    const sim = new RaceSim({ track, players: [personaje], grid, random });
 //    sim.step(dt, [{ accel, brake, left, right, use }]);   // un input por jugador
 //    sim.takeEvents();                                     // qué acaba de pasar
+//    sim.run();                        // contrarreloj: la vuelta para el fantasma
 //
 //  race.js dibuja lo que hay aquí; race-effects.js decide quién oye y ve cada
 //  evento; race-net.js lo manda a los invitados.
@@ -46,14 +47,19 @@ const RETEN_SPOTS = [
 const ITEM_ROWS = [0.12, 0.28, 0.44, 0.60, 0.76, 0.92];
 const ITEM_LANES = [-10, 0, 10];
 
+const GHOST_STEP = 0.1;      // contrarreloj: segundos entre poses grabadas
+
 const NO_INPUT = { accel: false, brake: false, left: false, right: false, use: false };
 
 class RaceSim {
   // track: createTrack(i). players: personajes de los humanos. grid: ids de
   // delante hacia atrás (null = humanos delante). random: como Math.random.
-  constructor({ track, players, grid = null, laps = 3, random = Math.random }) {
+  // timeTrial: el primer jugador corre solo, sin cajas, y se graba su recorrido.
+  constructor({ track, players, grid = null, laps = 3, random = Math.random, timeTrial = false }) {
     this.track = track;
     this.random = random;
+    this.timeTrial = timeTrial;
+    this._samples = [];         // [x, y, z, yaw, roll] cada GHOST_STEP
     this.totalLaps = laps;
     this.raceTime = 0;
     this.phase = "introFront";  // introFront -> introBack -> lights -> racing -> finished
@@ -75,7 +81,7 @@ class RaceSim {
     this.updateVendedoresCruce();
     this._contactosCruce = new Set();
     this.items = [];
-    for (const u of ITEM_ROWS) {
+    for (const u of timeTrial ? [] : ITEM_ROWS) {
       for (const lateral of ITEM_LANES) {
         this.items.push({ ...this._at(u, lateral), active: true, respawn: 0 });
       }
@@ -100,6 +106,16 @@ class RaceSim {
   // Lo que vuela o está tirado en la pista: { x, y, z, icon, rot }
   things() {
     return this.projectiles.concat(this.bananas);
+  }
+
+  // La vuelta terminada en contrarreloj, lista para guardar; null antes de la meta.
+  run() {
+    const P = this.players[0];
+    if (!this.timeTrial || !P.finished) return null;
+    return {
+      time: this.raceTime, character: P.character.id, length: this.track.length,
+      samples: this._samples,
+    };
   }
 
   // Eventos desde la última llamada (los tipos están en race-effects.js).
@@ -146,6 +162,16 @@ class RaceSim {
     this._stepProjectiles(dt);
     this._stepBananas(dt);
     this._stepCollisions();
+    if (this.timeTrial) this._record();
+  }
+
+  // El tiempo se detiene en la meta, así que la grabación también.
+  _record() {
+    const { x, y, z, yaw, roll } = this.players[0].pose;
+    const round = (n) => Math.round(n * 1000) / 1000;
+    while (this.raceTime >= this._samples.length * GHOST_STEP) {
+      this._samples.push([x, y, z, yaw, roll].map(round));
+    }
   }
 
   // Un paso SOLO del propio kart: la predicción del invitado online. No cuenta
@@ -216,7 +242,8 @@ class RaceSim {
 
     this.players = players.map(racer);
     // Los rivales completan la parrilla hasta FIELD_SIZE corredores en total.
-    this.rivals = others.slice(0, Math.max(0, FIELD_SIZE - players.length)).map((c, i) => ({
+    const field = this.timeTrial ? players.length : FIELD_SIZE;
+    this.rivals = others.slice(0, Math.max(0, field - players.length)).map((c, i) => ({
       ...racer(c, players.length + i),
       skill: 1.1 + this.random() * 0.22,   // todos más rápidos que el jugador; la carrera es dura
       phase: this.random() * Math.PI * 2,
@@ -721,6 +748,32 @@ class RaceSim {
     const who = [a, b].filter((r) => r.isPlayer).map((r) => r.index);
     if (who.length) this._emit("bump", { who });
   }
+}
+
+// ---------------- Fantasma ----------------
+// Dónde iba el fantasma a los t segundos de la salida, entre las dos poses vecinas.
+function ghostPose(run, t) {
+  const { samples } = run;
+  const at = Math.max(0, Math.min(samples.length - 1, t / GHOST_STEP));
+  const a = samples[Math.floor(at)], b = samples[Math.ceil(at)], k = at % 1;
+  const mix = (i) => a[i] + (b[i] - a[i]) * k;
+  const turn = Math.atan2(Math.sin(b[3] - a[3]), Math.cos(b[3] - a[3]));
+  return { x: mix(0), y: mix(1), z: mix(2), yaw: a[3] + turn * k, roll: mix(4) };
+}
+
+// ¿Sirve este récord guardado? El largo descarta los de una pista que ya cambió.
+function validRun(run, length) {
+  return Boolean(run)
+    && Number.isFinite(run.time) && run.time > 0
+    && CHARACTERS.some((c) => c.id === run.character)
+    && Math.abs(run.length - length) < 1
+    && Array.isArray(run.samples) && run.samples.length > 0
+    && run.samples.every((s) => Array.isArray(s) && s.length === 5 && s.every(Number.isFinite));
+}
+
+// La más rápida de las dos; en empate se queda la anterior.
+function bestRun(previous, run) {
+  return previous && previous.time <= run.time ? previous : run;
 }
 
 // ¿a y b (en el plano) están a menos de √radius2?
