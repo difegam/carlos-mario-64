@@ -43,6 +43,8 @@ const POWERS = [
   { id: "azul",     name: "BUÑUELO",          emoji: "🟤", color: "#e59412", odds: [0, 3], rivalOdds: 2,
     shot: { icon: "azul", speed: 1.9, life: 6, aim: "leader", spin: [1.4, 2.0], sound: "shoot" } },
   { id: "turbo",    name: "VIVE 100",         emoji: "⚡", color: "#2e7d32", odds: [8, 5], rivalOdds: 2, sound: "power", boost: 1.8 },
+  // Turbo más largo que el VIVE 100, para el que viene atrás.
+  { id: "borojo",   name: "BOROJÓ CON VITAFER", emoji: "🥤", color: "#a0522d", odds: [0, 4], rivalOdds: 1, sound: "power", boost: 3.5 },
   { id: "estrella", name: "CHONTADURO DORADO", emoji: "✨", color: "#ffd21a", odds: [0, 6], rivalOdds: 0, sound: "star", star: 7 },
   { id: "rayo",     name: "REMPÁLAGO",         emoji: "⚡", color: "#f1c40f", odds: [0, 3], rivalOdds: 0, lightning: true },
   { id: "blooper",  name: "BANDEJA PAISA",     emoji: "🍲", color: "#6f4e37", odds: [0, 2], rivalOdds: 1, sound: "power", ink: true },
