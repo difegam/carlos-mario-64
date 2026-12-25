@@ -860,7 +860,24 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   width: 2.4vw; height: 2.4vw; min-width: 30px; min-height: 30px;
   object-fit: cover; border: 2px solid #7a5cff; border-radius: 4px; background: #000;
 }
+.results-frase {
+  font-size: max(13px, 1.4vw);
+  padding: 0 12px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 2px 2px 0 #000;
+  margin-bottom: 6px;
+  text-align: center;
+}
 .results-hint { margin-top: 10px; font-size: 0.9vw; color: #cfe; opacity: 0.85; }
+/* celular acostado: que quepan título, frase y los 8 puestos */
+@media (orientation: landscape) and (max-height: 520px) {
+  .results-place { font-size: 3.4vw; margin-bottom: 0; }
+  .results-frase { margin-bottom: 2px; }
+  .results-list { gap: 0; padding: 2px 16px; }
+  .results-row img { width: 6.5vh; height: 6.5vh; }
+  .results-hint { margin-top: 4px; }
+}
 
 /* ---------- GRAN PREMIO: intro de mundo, clasificación y campeón ---------- */
 .world-progress {

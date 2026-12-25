@@ -37,7 +37,7 @@ for (const [, cols, rows] of read("style.css").matchAll(/--cols:\s*(\d+);\s*--ro
 }
 
 // ---------- Poderes ----------
-const EFFECTS = ["boost", "star", "trap", "ink", "lightning", "shot"];
+const EFFECTS = ["boost", "star", "trap", "ink", "lightning", "retencion", "shot"];
 for (const id of dupes(POWERS.map((p) => p.id))) errors.push(`poder repetido: ${id}`);
 for (const p of POWERS) {
   need(exists(`assets/ui/powers/${p.id}.png`), `poder ${p.id}: falta assets/ui/powers/${p.id}.png`);

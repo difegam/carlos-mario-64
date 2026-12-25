@@ -249,3 +249,57 @@ test("la carrera no se entera si cambia el mundo activo", () => {
   assert.equal(sim.track.world.id, WORLDS[2].id);
   assert.ok(MAX_SPEED > 0 && new RaceSim({ track: sim.track, players: [game.CHARACTERS[0]], random: seeded() }));
 });
+
+// Corre la intro; `accel(sim)` dice si el acelerador va pisado en ese paso.
+const salida = (accel) => {
+  const sim = race({ racing: false });
+  for (let i = 0; i < 60 * 9 && sim.raceTime < 0.7; i++) sim.step(DT, [{ ...GAS, accel: accel(sim) }]);
+  return sim;
+};
+const turbo = (sim) => sim.takeEvents().some((e) => e.k === "salida");
+
+test("turbo de salida: solo al pisar justo en verde", () => {
+  const perfecta = salida((sim) => sim.racing);
+  assert.ok(turbo(perfecta));
+  assert.ok(perfecta.players[0].speed > 40);
+  assert.ok(turbo(salida((sim) => sim.racing && sim.raceTime >= 0.35)));
+  assert.ok(!turbo(salida((sim) => sim.racing && sim.raceTime >= 0.55)));
+  assert.ok(!turbo(salida(() => true)), "pisado desde antes no cuenta");
+});
+
+test("turbo de salida: la segunda ventana da menos, y soltar y volver a pisar vale", () => {
+  const boost = (desde) => salida((sim) => sim.racing && sim.raceTime >= desde).players[0].boost;
+  assert.ok(boost(0) > boost(0.35) && boost(0.35) > 0);
+  assert.ok(turbo(salida((sim) => !sim.racing || sim.raceTime >= 0.1)));
+});
+
+test("la retención quita el poder al de adelante, o lo frena si no lleva nada", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [a, b] = sim.players;
+  sim.racers.forEach((r, i) => put(sim, r, 0.1 + i * 0.001));
+  put(sim, a, 0.5); put(sim, b, 0.52);
+  const retener = () => { a.heldPower = power("retencion"); sim._usePower(a); };
+  b.heldPower = power("turbo");
+  retener();
+  assert.equal(b.heldPower, null);
+  assert.equal(b.slow, 0);
+  retener();
+  assert.equal(b.slow, 1);
+  b.slow = 0; b.star = 3; b.heldPower = power("turbo");
+  retener();
+  assert.ok(b.heldPower);
+  assert.equal(b.slow, 0);
+  put(sim, a, 0.9);   // nadie delante: no hace nada
+  retener();
+  assert.equal(a.heldPower, null);
+});
+
+test("el bonice va por el que va delante", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [a, b] = sim.players;
+  sim.racers.forEach((r, i) => put(sim, r, 0.1 + i * 0.001));
+  put(sim, a, 0.5); put(sim, b, 0.52);
+  a.heldPower = power("bonice");
+  sim._usePower(a);
+  assert.equal(sim.projectiles[0].target, b);
+});

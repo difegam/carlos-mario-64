@@ -25,6 +25,8 @@ const RACE_EFFECTS = {
     out.flash(); out.sound("thunder"); out.sound("rempalago");
     out.banner("⚡ ¡REMPÁLAGO!", "#f1c40f");
   },
+  salida:    (out) => { out.sound("power"); out.banner("🚦 ¡SALIDA PERFECTA!", "#27e23a"); },
+  retencion: (out) => { out.sound("bump"); out.banner("🧾 ¡RETENCIÓN EN LA FUENTE!", "#d63031"); },
   finish:    (out, ev) => { out.message("¡META!", ev.who, 1200); },
 };
 

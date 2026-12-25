@@ -30,6 +30,7 @@ const CHARACTERS = [
 //   trap           deja una trampa detrás
 //   ink            mancha y frena a los que van delante
 //   lightning      encoge y frena a todos los demás
+//   retencion      quita el poder al de adelante; si no lleva nada, lo frena 1 s
 //   shot           proyectil: { icon, speed (× la máxima), life (s), aim: "ahead" |
 //                  "leader" (sin aim va recto), spin: [jugador, rival] (s de trompo),
 //                  spread: desvíos laterales si lo lanza un jugador, sound }
@@ -48,4 +49,27 @@ const POWERS = [
   // Se lanzan tres arepas: cada proyectil usa el icono de una sola.
   { id: "fuego",    name: "TRIPLE AREPA DE HUEVO", emoji: "🍳", color: "#e0a62a", odds: [2, 1], rivalOdds: 1,
     shot: { icon: "arepa", speed: 1.6, life: 3, spin: [1.0, 1.3], spread: [0, 4, -4], turn: 4, sound: "fire" } },
+  { id: "bonice",   name: "BONICE",           emoji: "🧊", color: "#1944a2", odds: [0, 2], rivalOdds: 1,
+    shot: { icon: "bonice", speed: 1.6, life: 6, aim: "ahead", spin: [1.0, 1.0], sound: "shoot" } },
+  { id: "retencion", name: "RETENCIÓN EN LA FUENTE", emoji: "🧾", color: "#d63031", odds: [0, 2], rivalOdds: 1, sound: "power", retencion: true },
 ];
+
+// Frases del ganador en los resultados. Genéricas: no se le atribuyen a nadie.
+const FRASES_VICTORIA = [
+  "¡Qué chimba de carrera!",
+  "Eso fue pan comido, parce.",
+  "¡Quiubo, pues! ¿Otra o qué?",
+  "Ni el trancón me frenó.",
+  "Primero en la fila, como debe ser.",
+  "¡Hágale que no hay afán… para ustedes!",
+  "Se les creció el enano.",
+  "Vayan pidiendo el tinto, que ya llegué.",
+  "¡Eso, mamita, así se maneja!",
+  "Les dejé el polvero de recuerdo.",
+];
+
+// Sale del orden de llegada, así todas las pantallas en línea muestran la misma.
+function fraseVictoria(order) {
+  const suma = [...order.join("")].reduce((n, c, i) => n + c.charCodeAt(0) * (i + 1), 0);
+  return FRASES_VICTORIA[suma % FRASES_VICTORIA.length];
+}

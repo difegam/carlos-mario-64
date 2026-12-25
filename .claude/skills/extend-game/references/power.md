@@ -14,7 +14,7 @@ A power that combines existing effects needs nothing else: the same entry drives
 - `odds`: a player's tickets when running `[first, last]`; places in between are interpolated. Give defensive powers to the leader and comeback powers to the back.
 - `rivalOdds`: how many tickets it gets in the CPU rivals' draw; `0` means rivals never get it. Each new power lowers the odds of the others.
 - `sound`: a name from `sound.js` (see [sound.md](sound.md)).
-- One effect: `boost` (seconds), `star` (seconds), `trap`, `ink`, `lightning`, or `shot`. The comment above `POWERS` describes them and the fields of `shot`.
+- One effect: `boost` (seconds), `star` (seconds), `trap`, `ink`, `lightning`, `retencion`, or `shot`. The comment above `POWERS` describes them and the fields of `shot`.
 
 Ids `verde`, `rojo`, `azul` are legacy names for the food projectiles; do not rename them.
 

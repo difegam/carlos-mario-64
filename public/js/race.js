@@ -658,6 +658,80 @@ class Race {
   _buildStadium(gs) {
     // gradería principal a un lado de la recta de meta (como un estadio)
     this._buildGrandstand(gs, 1);
+    this._buildChaza(0.045);
+  }
+
+  // Chaza de mango con sal y tintos, entre la valla y la gradería.
+  _buildChaza(u) {
+    const chaza = new THREE.Group();
+    chaza.name = "chaza";
+    const mate = (color) => new THREE.MeshLambertMaterial({ color });
+    const madera = mate(0x9a5b2e), negro = mate(0x222a31), mango = mate(0xffa629);
+    const verde = mate(0x2f8f36), blanco = mate(0xfff3d9), rojo = mate(0xd63031);
+    const caja = new THREE.BoxGeometry(1, 1, 1);
+    const esfera = new THREE.SphereGeometry(1, 10, 8);
+    const cilindro = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+    const pieza = (geo, mat, x, y, z, ancho, alto, fondo) => {
+      const malla = new THREE.Mesh(geo, mat);
+      malla.position.set(x, y, z);
+      malla.scale.set(ancho, alto, fondo);
+      chaza.add(malla);
+      return malla;
+    };
+
+    // carrito, ruedas y parasol
+    pieza(caja, madera, 0, 2.2, 0, 7, 1.6, 3.4);
+    for (const x of [-2.4, 2.4]) pieza(cilindro, negro, x, 1, 1.9, 2, 0.5, 2).rotation.x = Math.PI / 2;
+    pieza(cilindro, negro, 0, 5, -1.2, 0.3, 6, 0.3);
+    pieza(new THREE.ConeGeometry(1, 1, 10), rojo, 0, 8.4, -1.2, 5, 1.8, 5);
+    // mangos, sal y termos de tinto
+    for (let i = 0; i < 9; i++) {
+      pieza(esfera, i % 4 ? mango : verde, -2.8 + (i % 5) * 0.8, 3.4 + (i > 4 ? 0.6 : 0), 0.4, 0.45, 0.55, 0.45);
+    }
+    pieza(cilindro, blanco, 1.2, 3.5, 0.8, 0.6, 1, 0.6);
+    for (const x of [2.2, 3]) {
+      pieza(cilindro, rojo, x, 4, -0.2, 0.7, 2, 0.7);
+      pieza(cilindro, negro, x, 5.15, -0.2, 0.5, 0.3, 0.5);
+    }
+    const mapa = this._canvasTexture((g, w, h) => {
+      g.fillStyle = "#fff3d9"; g.fillRect(0, 0, w, h);
+      g.fillStyle = "#b5231f"; g.font = "900 52px sans-serif";
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText("MANGO CON SAL · TINTO", w / 2, h / 2, w - 20);
+    }, 512, 96);
+    pieza(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: mapa }), 0, 2.2, 1.72, 6.6, 1.2, 1);
+
+    const { f, x, y, z } = trackPoint(u, ROAD_HALF + 12);
+    chaza.position.set(x, y, z);
+    // el frente (+Z) mira a la pista
+    chaza.rotation.y = Math.atan2(-f.normal.x, -f.normal.z);
+    this.scene.add(chaza);
+  }
+
+  // Pelotas de playa rebotando sobre el público (solo adorno).
+  _buildBeachBalls(gradas, L, rows, step, depth, baseH) {
+    const mapa = this._canvasTexture((g, w, h) => {
+      ["#e23b3b", "#fff3d9", "#f4c20d", "#fff3d9", "#1d6cc0", "#fff3d9"].forEach((color, i) => {
+        g.fillStyle = color; g.fillRect((i * w) / 6, 0, w / 6 + 1, h);
+      });
+    }, 192, 32);
+    const geo = new THREE.SphereGeometry(1.3, 14, 10);
+    const mat = new THREE.MeshLambertMaterial({ map: mapa });
+    this.beachBalls = Array.from({ length: 5 }, (_, i) => {
+      const fila = 1 + ((i * 2) % (rows - 1));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(-fila * depth, 0, -L / 2 + ((i + 0.5) * L) / 5);
+      gradas.add(mesh);
+      return { mesh, piso: baseH + fila * step + 2.5, t: i * 0.7 };
+    });
+  }
+
+  _updateBeachBalls(dt) {
+    for (const b of this.beachBalls || []) {
+      b.t += dt;
+      b.mesh.position.y = b.piso + Math.abs(Math.sin(b.t * 2.2)) * 4;
+      b.mesh.rotation.x = b.t * 1.5;
+    }
   }
 
   // Textura de público: base de asientos azules con filas y gente dispersa
@@ -743,6 +817,8 @@ class Race {
       const col = new THREE.Mesh(new THREE.BoxGeometry(1.0, backH + 2, 1.0), steel);
       col.position.set(1, (backH + 2) / 2, zz); group.add(col);
     }
+
+    this._buildBeachBalls(group, L, rows, step, depth, baseH);
 
     const { f, x, y, z } = trackPoint(mid, offset * side);
     const yaw = Math.atan2(f.tangent.x, f.tangent.z);
@@ -2115,6 +2191,7 @@ class Race {
     this._drawThings();
     this._drawStartLights();
     this._updateFireworks(dt);
+    this._updateBeachBalls(dt);
     this.effects.emit(events);
 
     if (sim.racing) {
@@ -2215,6 +2292,8 @@ class Race {
     document.getElementById("results-place").textContent = this.viewers.length > 1
       ? this.viewers.map((P) => `P${P.index + 1}: ${placeOf(P)}º`).join("   ")
       : `${placeOf(this.viewers[0])}º LUGAR`;
+    document.getElementById("results-frase").textContent =
+      `${CHARACTERS.find((c) => c.id === order[0]).name}: «${fraseVictoria(order)}»`;
     const panel = document.getElementById("race-results");
     panel.querySelector(".results-hint").textContent = !this.net ? "ENTER / ESC para volver"
       : this.net.role === "host" ? "A / ENTER: clasificación" : "Esperando al anfitrión…";

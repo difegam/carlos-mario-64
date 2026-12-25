@@ -33,6 +33,8 @@ const LIGHT_STEP = 1.0;
 // demás son un frenazo. Se avisa RETEN_WARN unidades antes (~1,6 s a tope).
 const RETEN_FIRST = 3.2, RETEN_AGAIN = 1.0;   // segundos
 const RETEN_WARN = 140;
+// Turbo de salida: pisar el acelerador justo en verde. [antes de (s), turbo (s)]
+const SALIDA = [[0.3, 1.2], [0.5, 0.6]];
 const RETEN_SPOTS = [
   { u: 0.22, lateral: 0 },
   { u: 0.40, lateral: -9 },
@@ -111,6 +113,7 @@ class RaceSim {
   step(dt, inputs) {
     this.phaseTime += dt;
     if (!this.racing) {
+      this.players.forEach((P, i) => { P.accelHeld = Boolean(inputs[i]?.accel); });
       this._stepIntro();
       this._place();
       return;
@@ -123,6 +126,7 @@ class RaceSim {
       if (P.finished) {
         this._coast(P, dt);   // tras la meta sigue rodando
       } else {
+        this._salida(P, input);
         this._drive(P, input, dt);
         this._countLap(P);
         // el poder se usa al PULSAR, no mientras se mantiene
@@ -307,6 +311,18 @@ class RaceSim {
     }
     P.lastU = P.u;
     P.u += (P.speed * dt) / this.track.length;
+  }
+
+  // Cuenta solo la primera pisada: quien ya venía acelerando tiene que soltar.
+  _salida(P, input) {
+    const pisa = input.accel && !P.accelHeld;
+    P.accelHeld = input.accel;
+    if (!pisa || P.salidaHecha || P.reten) return;
+    P.salidaHecha = true;
+    const turbo = SALIDA.find(([antes]) => this.raceTime < antes)?.[1];
+    if (!turbo) return;
+    P.boost = Math.max(P.boost, turbo);
+    this._emit("salida", { who: P.index });
   }
 
   _countLap(P) {
@@ -501,6 +517,7 @@ class RaceSim {
     if (p.trap) this._dropTrap(p, r);
     if (p.ink) this._castInk(r);
     if (p.lightning) this._castLightning(r);
+    if (p.retencion) this._castRetencion(r);
     if (p.shot) {
       const spread = (r.isPlayer && p.shot.spread) || [0];
       for (const offset of spread) this._shoot(p, r, offset, this._aim(p.shot.aim, r));
@@ -531,6 +548,15 @@ class RaceSim {
       this._emit("ink", { who: r.index, ms: 1600 });
     }
     if (caster.isPlayer) this._emit("ink", { who: caster.index, ms: 700 });
+  }
+
+  // Al de adelante le quitan el poder; si no lleva nada, lo frenan.
+  _castRetencion(caster) {
+    const r = this._aim("ahead", caster);
+    if (!r || r.star > 0) return;
+    if (r.heldPower) r.heldPower = null;
+    else r.slow = Math.max(r.slow, 1.0);
+    if (r.isPlayer) this._emit("retencion", { who: r.index });
   }
 
   _dropTrap(p, owner) {
