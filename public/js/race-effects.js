@@ -17,6 +17,7 @@ const RACE_EFFECTS = {
   use:       (out, ev) => { out.sound(POWERS.find((p) => p.id === ev.power).sound); },
   shot:      (out, ev) => { out.sound(ev.sound); },
   jump:      (out) => { out.sound("power"); },
+  derrape:   (out) => { out.sound("power"); },
   hit:       (out) => { out.sound("bump"); },
   rivalHit:  (out) => { out.sound("bump"); },
   bump:      (out) => { out.sound("bump"); out.sound("crash"); },
@@ -26,6 +27,7 @@ const RACE_EFFECTS = {
     out.banner("⚡ ¡REMPÁLAGO!", "#f1c40f");
   },
   salida:    (out) => { out.sound("power"); out.banner("🚦 ¡SALIDA PERFECTA!", "#27e23a"); },
+  rebufo:    (out) => { out.sound("power"); out.banner("💨 ¡REBUFO!", "#74d7ff"); },
   retencion: (out) => { out.sound("bump"); out.banner("🧾 ¡RETENCIÓN EN LA FUENTE!", "#d63031"); },
   finish:    (out, ev) => { out.message("¡META!", ev.who, 1200); },
 };
@@ -65,7 +67,7 @@ class RaceEffects {
   // Invitado: lo que mandó el anfitrión, menos lo que su predicción ya contó.
   receive(events) {
     for (const ev of events) {
-      if (ev.k === "jump" && this._sees(ev)) continue;
+      if ((ev.k === "jump" || ev.k === "derrape") && this._sees(ev)) continue;
       this._perform(ev);
     }
   }

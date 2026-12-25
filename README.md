@@ -40,9 +40,11 @@ El proyecto está listo para desplegarse en **[Render](https://render.com)** (pl
 | Acelerar | ↑ | `W` | A |
 | Frenar | ↓ | `S` | ▼ |
 | Girar | ← → | `A` `D` | ◀ ▶ |
-| Derrape / poder | Espacio | `F` | B |
+| Derrape (girando) / poder (derecho) | Espacio | `F` | B |
 | Confirmar (menús) | Enter | `F` | A |
 | Volver (menús) | Esc | `G` | B |
+
+Derrapar 1 y 3 segundos da un turbo corto, igual que seguir 1,5 s detrás de otro kart (rebufo).
 
 ## 🗺️ Estructura
 

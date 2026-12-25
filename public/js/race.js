@@ -1722,6 +1722,10 @@ class Race {
     for (const r of this.racers) {
       r.kart = this._makeBalineraKart(r.character);
       this.scene.add(r.kart.group);
+      if (r.isPlayer) {
+        r.wind = this._buildWind(r.kart.group);
+        r.sparks = this._buildSparks(r.kart.group);
+      }
     }
     for (const P of this.viewers) {
       P.camera = new THREE.PerspectiveCamera(72, 1, 0.1, 2000);
@@ -1729,6 +1733,36 @@ class Race {
       P.camLook = new THREE.Vector3();
       P.finishTime = 0;
     }
+  }
+
+  // Rayas de viento del rebufo, pegadas al kart; se ven mientras se carga.
+  _buildWind(group) {
+    const points = [];
+    for (const [x, y, z] of [[-2.6, 1.2, 0], [2.6, 1.6, -1.5], [-2.0, 3.2, -2.5], [2.2, 3.0, 0.8], [0, 4.2, -1]]) {
+      points.push(new THREE.Vector3(x, y, z - 2), new THREE.Vector3(x, y, z + 2));
+    }
+    const wind = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color: 0xd6f4ff, transparent: true, depthWrite: false }));
+    wind.visible = false;
+    group.add(wind);
+    return wind;
+  }
+
+  // Chispas del derrape en las ruedas de atrás; el color dice la carga.
+  _buildSparks(group) {
+    const points = [];
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 14; i++) {
+        const k = i / 14;
+        points.push(new THREE.Vector3(side * (1.7 + k * 0.9), 0.3 + ((i * 5) % 7) * 0.16, -1.8 - k * 2.2));
+      }
+    }
+    const sparks = new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.PointsMaterial({ size: 0.35, transparent: true, depthWrite: false }));
+    sparks.visible = false;
+    group.add(sparks);
+    return sparks;
   }
 
   // Carro de balinera con el conductor en 3D (ver characters3d.js). Mira a +Z.
@@ -2267,7 +2301,19 @@ class Race {
   }
 
   _poseKarts(dt = 0) {
-    for (const { kart, pose, speed, wheelSteer } of this.racers) {
+    for (const { kart, pose, speed, wheelSteer, wind, draft, sparks, drift } of this.racers) {
+      if (sparks) {
+        sparks.visible = Boolean(drift);
+        if (drift) {
+          sparks.material.color.setHex(drift.t >= 3 ? 0xff7a1a : drift.t >= 1 ? 0xffd21f : 0xffffff);
+          sparks.scale.y = 0.7 + Math.random() * 0.6;   // chisporrotean
+        }
+      }
+      if (wind) {
+        wind.visible = draft > 0.2;
+        wind.material.opacity = Math.min(1, draft);
+        wind.position.z = 2 - ((this.sim.raceTime * 18) % 4);   // corren hacia atrás
+      }
       kart.group.position.set(pose.x, pose.y, pose.z);
       kart.group.rotation.y = pose.yaw;
       kart.group.rotation.z = pose.roll;
