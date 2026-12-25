@@ -33,7 +33,17 @@ const WORLDS = [
       grass: ["#3f9e3f", "#46ab46"],
       wall: ["#f4c20d", "#1d4ed8"],   // bloques azul/amarillo
     },
-    features: {},
+    features: {
+      cruceVendedores: {
+        u: 0.86,
+        margen: 3.8,
+        giro: 0.85,
+        vendedores: [
+          { id: "bonice", lado: -1, separacion: -3.85, duracion: 7.5 },
+          { id: "vive100", lado: 1, separacion: 3.85, duracion: 10 },
+        ],
+      },
+    },
   },
 
   // ---------------- MUNDO 2: lomas, bajadas y túneles ----------------

@@ -66,6 +66,12 @@ class RaceSim {
 
     this._buildRacers(players, grid);
     this.retenes = RETEN_SPOTS.map((s) => ({ ...s, ...this._at(s.u, s.lateral) }));
+    const cruce = track.world.features?.cruceVendedores;
+    this.vendedoresCruce = (cruce?.vendedores ?? []).map((v) => ({
+      ...v, u: cruce.u + v.separacion / track.length,
+    }));
+    this.updateVendedoresCruce();
+    this._contactosCruce = new Set();
     this.items = [];
     for (const u of ITEM_ROWS) {
       for (const lateral of ITEM_LANES) {
@@ -131,6 +137,7 @@ class RaceSim {
     this._place();
     // Desde aquí se comparan posiciones: van las de este paso.
     this._stepRetenes();
+    this._stepVendedoresCruce();
     this._stepItems(dt);
     this._stepProjectiles(dt);
     this._stepBananas(dt);
@@ -605,6 +612,43 @@ class RaceSim {
     r.spin = Math.max(r.spin, spin);
     r.speed *= 0.2;
     r.bumpTimer = Math.max(r.bumpTimer, 0.3);
+  }
+
+  updateVendedoresCruce(t = this.raceTime) {
+    if (!this.vendedoresCruce.length) return;
+    const { margen, giro } = this.track.world.features.cruceVendedores;
+    const borde = this.track.half - margen;
+    for (const v of this.vendedoresCruce) {
+      const tramo = v.duracion + giro;
+      const ciclo = t % (2 * tramo);
+      const sentido = ciclo < tramo ? -v.lado : v.lado;
+      const tiempo = ciclo % tramo;
+      // Frenan al llegar al borde y giran allí antes de volver a arrancar.
+      const avance = Math.min(1, tiempo / v.duracion);
+      const vuelta = Math.max(0, (tiempo - v.duracion) / giro);
+      v.lateral = -sentido * borde * Math.cos(avance * Math.PI);
+      const { f, x, y, z } = this.track.point(v.u, v.lateral);
+      v.x = x;
+      v.y = y;
+      v.z = z;
+      v.angulo = Math.atan2(sentido * f.normal.x, sentido * f.normal.z)
+        - sentido * Math.PI * vuelta * vuelta * (3 - 2 * vuelta);
+    }
+  }
+
+  _stepVendedoresCruce() {
+    if (!this.vendedoresCruce.length) return;
+    this.updateVendedoresCruce();
+    const radio2 = 4.7 ** 2;  // carrito y vendedor, con margen para el kart
+    for (const r of this.racers) {
+      const encima = !r.finished && this.vendedoresCruce.some((v) => near(v, r.xz, radio2));
+      if (!encima) {
+        this._contactosCruce.delete(r);
+      } else if (!this._contactosCruce.has(r)) {
+        this._contactosCruce.add(r);  // un golpe por pasada, aunque siga tocando el carrito
+        if (r.star <= 0) this._hit(r, 0.75);
+      }
+    }
   }
 
   // ---------------- Choques ----------------

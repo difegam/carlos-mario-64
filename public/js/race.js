@@ -264,6 +264,7 @@ class Race {
     if (feat.christmas) this._buildChristmasTown();
     if (feat.anoViejos) this._buildAnoViejos(feat.anoViejos);
     if (feat.fireworks) this._buildFireworks();
+    if (feat.cruceVendedores) this._buildCruceVendedores(feat.cruceVendedores.u);
 
     // Vallas publicitarias y tiendas con logos (no en el pueblo navideño de noche)
     if (!this.world.theme.night) {
@@ -359,11 +360,223 @@ class Race {
     const signSize = 7;
     const signMat = new THREE.MeshBasicMaterial({ map: logoTex });
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(signSize, signSize), signMat);
-    sign.position.set(0, Hh + signSize / 2 - 1, D / 2 + 0.3); g.add(sign);
+    sign.position.set(0, Hh + signSize / 2 - 1, D / 2 + 0.35); g.add(sign);
     // marco del letrero
     const signFrame = new THREE.Mesh(new THREE.BoxGeometry(signSize + 0.8, signSize + 0.8, 0.4), bandMat);
     signFrame.position.set(0, Hh + signSize / 2 - 1, D / 2 + 0.1); g.add(signFrame);
     return g;
+  }
+
+  // Los vendedores ocupan la cebra; los postes quedan detrás de las vallas.
+  _buildCruceVendedores(u) {
+    const cruce = new THREE.Group();
+    cruce.name = "cruce-vendedores";
+    this.scene.add(cruce);
+    this._buildCebra(cruce, u);
+
+    const caja = new THREE.BoxGeometry(1, 1, 1);
+    const esfera = new THREE.SphereGeometry(1, 12, 8);
+    const cilindro = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+    const plano = new THREE.PlaneGeometry(1, 1);
+    const mate = (color) => new THREE.MeshLambertMaterial({ color });
+    const negro = mate(0x222a31);
+    const amarillo = mate(0xffcd22);
+    const azul = mate(0x2045a8);
+    const verde = mate(0x008968);
+    const lima = mate(0xc3eb42);
+    const blanco = mate(0xfff3d9);
+    const piel = mate(0xba754c);
+    const pelo = mate(0x251916);
+    const fresa = mate(0xe73a58);
+    const mango = mate(0xffa629);
+    const concreto = mate(0xa6a39a);
+
+    function pieza(grupo, geo, mat, x, y, z, ancho, alto, fondo) {
+      const malla = new THREE.Mesh(geo, mat);
+      malla.position.set(x, y, z);
+      malla.scale.set(ancho, alto, fondo);
+      grupo.add(malla);
+      return malla;
+    }
+
+    function grupoEn(u, lateral, haciaLaPista) {
+      const grupo = new THREE.Group();
+      const { f, x, y, z } = trackPoint(u, lateral);
+      const direccion = haciaLaPista ? f.normal : f.tangent;
+      const signo = haciaLaPista ? Math.sign(lateral) : 1;
+      grupo.position.set(x, y, z);
+      grupo.rotation.y = Math.atan2(-direccion.x * signo, -direccion.z * signo);
+      cruce.add(grupo);
+      return grupo;
+    }
+
+    for (const lado of [-1, 1]) {
+      const anden = grupoEn(u, (ROAD_HALF + 8) * lado, true);
+      pieza(anden, caja, concreto, 0, 0.73, 0, 34, 1.94, 8.6);
+      pieza(anden, caja, blanco, 0, 1.75, 4.1, 34, 0.18, 0.46);
+
+      const señal = grupoEn(u - 7 / TRACK_LENGTH, (ROAD_HALF + 4.5) * lado, false);
+      const brazo = -7 * lado;
+      pieza(señal, cilindro, negro, 0, 4.7, 0, 0.56, 9.4, 0.56);
+      pieza(señal, caja, negro, brazo / 2, 9.25, 0, 7, 0.36, 0.36);
+      pieza(señal, caja, negro, brazo, 8.36, 0, 1.46, 3.8, 0.86);
+      [0x591e28, 0x7d561c, 0x4eff87].forEach((color, i) => {
+        const y = 9.51 - i * 1.14;
+        pieza(señal, caja, negro, brazo, y + 0.38, 0.55, 1.13, 0.18, 0.61);
+        pieza(señal, esfera, new THREE.MeshBasicMaterial({ color }), brazo, y, 0.47, 0.43, 0.43, 0.18);
+      });
+    }
+
+    const letrero = (texto, fondo, color) => {
+      const mapa = this._canvasTexture((ctx, w, h) => {
+        ctx.fillStyle = fondo;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = color;
+        ctx.font = "italic bold 75px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(texto, w / 2, h / 2 + 3, w - 24);
+      }, 384, 112);
+      return new THREE.MeshBasicMaterial({ map: mapa });
+    };
+    const bonice = letrero("BonIce", "#1944a2", "#fcdb32");
+    const vive = letrero("VIVE 100", "#172b28", "#dbff57");
+    const grupos = new Map(this.sim.vendedoresCruce.map((v) => {
+      const grupo = new THREE.Group();
+      grupo.name = "vendedor-" + v.id;
+      grupo.position.set(v.x, v.y + 0.07, v.z);
+      grupo.rotation.y = v.angulo;
+      cruce.add(grupo);
+      return [v.id, { grupo, v }];
+    }));
+    const { grupo: grupoBonice } = grupos.get("bonice");
+    const { grupo: grupoVive } = grupos.get("vive100");
+
+    function carrito(grupo, cuerpo, borde, marca) {
+      const carro = new THREE.Group();
+      grupo.add(carro);
+      pieza(carro, caja, cuerpo, 0, 2.21, 0, 5.25, 3.15, 2.8);
+      pieza(carro, caja, borde, 0, 3.64, 0, 5.5, 0.34, 3.04);
+      pieza(carro, plano, marca, 0, 2.31, 1.42, 4.75, 1.38, 1);
+      for (const lado of [-1, 1]) {
+        pieza(carro, plano, marca, lado * 2.64, 2.31, 0, 2.67, 1.02, 1).rotation.y = lado * Math.PI / 2;
+        for (const z of [-0.95, 0.95]) {
+          pieza(carro, cilindro, negro, lado * 2.56, 0.64, z, 1.24, 0.43, 1.24).rotation.z = Math.PI / 2;
+          pieza(carro, cilindro, blanco, lado * 2.8, 0.64, z, 0.48, 0.12, 0.48).rotation.z = Math.PI / 2;
+        }
+      }
+      return carro;
+    }
+
+    // Nevera de BonIce y carrito de Vive 100 en sus dos líneas de cruce.
+    const carro = carrito(grupoBonice, azul, amarillo, bonice);
+    pieza(carro, caja, blanco, 0, 3.81, 0, 5.1, 0.12, 2.57);
+    pieza(carro, caja, blanco, 0, 4.36, -1.47, 5.45, 1.45, 0.24).rotation.x = -0.72;
+    for (const x of [-2, 2]) {
+      pieza(carro, caja, fresa, x * 0.64, 3.94, -0.15, 0.47, 0.18, 1.75).rotation.y = 0.19;
+      pieza(carro, caja, mango, x * 0.64 + 0.49, 3.94, 0.22, 0.47, 0.18, 1.75).rotation.y = -0.14;
+    }
+
+    function botella(grupo, x, y, z) {
+      pieza(grupo, cilindro, verde, x, y, z, 0.65, 1.36, 0.65);
+      pieza(grupo, cilindro, lima, x, y, z, 0.66, 0.46, 0.66);
+      pieza(grupo, cilindro, fresa, x, y + 0.74, z, 0.33, 0.22, 0.33);
+    }
+
+    const carroVive = carrito(grupoVive, negro, lima, vive);
+    carroVive.scale.y = 0.78;
+    for (const x of [-1.6, -0.8, 0, 0.8, 1.6]) botella(carroVive, x, 4.45, 0.53);
+
+    function persona(grupo, x, torso, pantalon, botas) {
+      const figura = new THREE.Group();
+      figura.position.set(x, 0, -2.15);
+      grupo.add(figura);
+      for (const x of [-0.46, 0.46]) {
+        pieza(figura, esfera, pantalon, x, 1.72, 0, 0.48, 1.55, 0.45);
+        pieza(figura, esfera, botas, x, 0.34, 0.18, 0.48, 0.34, 0.65);
+      }
+      pieza(figura, esfera, torso, 0, 3.83, 0, 1.08, 1.32, 0.66);
+      pieza(figura, esfera, piel, 0, 5.52, 0.13, 0.7, 0.87, 0.57);
+      pieza(figura, esfera, piel, 0, 5.44, 0.66, 0.14, 0.16, 0.17);
+      for (const x of [-0.26, 0.26]) {
+        pieza(figura, esfera, pelo, x, 5.67, 0.66, 0.085, 0.11, 0.06);
+      }
+      return figura;
+    }
+
+    const vendedor = persona(grupoBonice, -1.65, amarillo, azul, negro);
+    pieza(vendedor, esfera, azul, 0, 6.13, 0.04, 0.76, 0.39, 0.71);
+    pieza(vendedor, caja, azul, 0, 6.06, 0.63, 1.32, 0.15, 0.87);
+    pieza(vendedor, plano, bonice, 0, 4.08, 0.66, 1.63, 0.47, 1);
+    for (const lado of [-1, 1]) {
+      pieza(vendedor, esfera, azul, lado * 1.01, 3.65, 0.08, 0.38, 0.96, 0.37).rotation.z = lado * 0.19;
+      pieza(vendedor, esfera, piel, lado * 1.2, 2.87, 0.18, 0.27, 0.36, 0.29);
+    }
+
+    // Promotora adulta de Vive 100 con chaqueta, botas y la botella levantada.
+    const promotora = persona(grupoVive, 0.9, negro, verde, negro);
+    promotora.scale.x = 0.92;
+    pieza(promotora, esfera, pelo, 0, 5.75, -0.12, 0.77, 0.85, 0.7);
+    pieza(promotora, esfera, pelo, -0.54, 4.88, -0.27, 0.33, 1.0, 0.42).rotation.z = -0.2;
+    pieza(promotora, esfera, pelo, 0.55, 4.95, -0.18, 0.27, 0.94, 0.4).rotation.z = 0.13;
+    pieza(promotora, esfera, amarillo, -0.67, 5.28, 0.19, 0.1, 0.19, 0.1);
+    for (const x of [-0.46, 0.46]) {
+      pieza(promotora, esfera, negro, x, 0.68, 0.02, 0.44, 0.68, 0.45);
+    }
+    pieza(promotora, esfera, negro, 0, 2.82, 0, 0.96, 0.63, 0.63);
+    pieza(promotora, plano, vive, 0, 4.12, 0.67, 1.74, 0.51, 1);
+    pieza(promotora, esfera, verde, -1.02, 3.64, 0.15, 0.38, 0.93, 0.39).rotation.z = -0.2;
+    pieza(promotora, esfera, piel, -1.21, 2.93, 0.31, 0.26, 0.36, 0.29);
+    pieza(promotora, esfera, lima, 1.02, 4.43, 0.14, 0.48, 0.56, 0.42);
+    pieza(promotora, esfera, verde, 1.37, 4.86, 0.26, 0.36, 0.94, 0.34).rotation.z = -0.52;
+    pieza(promotora, esfera, piel, 1.72, 5.47, 0.34, 0.32, 0.38, 0.31);
+    botella(promotora, 1.72, 6.04, 0.44);
+    this.modelosCruce = [
+      { ...grupos.get("bonice"), figura: vendedor },
+      { ...grupos.get("vive100"), figura: promotora },
+    ];
+  }
+
+  _poseVendedoresCruce() {
+    for (const { grupo, v, figura } of this.modelosCruce || []) {
+      grupo.position.set(v.x, v.y + 0.07, v.z);
+      grupo.rotation.y = v.angulo;
+      figura.position.y = Math.abs(Math.sin(v.lateral * 2.8)) * 0.15;
+    }
+  }
+
+  _buildCebra(cruce, u) {
+    const textura = this._canvasTexture((ctx, w, h) => {
+      const asfalto = ctx.createLinearGradient(0, 0, 0, h);
+      asfalto.addColorStop(0, "#555d6200");
+      asfalto.addColorStop(0.2, "#555d62");
+      asfalto.addColorStop(0.8, "#555d62");
+      asfalto.addColorStop(1, "#555d6200");
+      ctx.fillStyle = asfalto;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#fcf6e5";
+      for (let x = 14; x < w - 24; x += 38) ctx.fillRect(x, 121, 23, 270);
+      ctx.fillRect(11, 91, w - 22, 11);
+      ctx.fillRect(11, 410, w - 22, 11);
+    }, 512, 512);
+    textura.anisotropy = this.maxAniso;
+
+    const pos = [], uv = [], idx = [];
+    const tramos = 16;
+    for (let i = 0; i <= tramos; i++) {
+      const avance = i / tramos;
+      const paso = u + (avance - 0.5) * 28 / TRACK_LENGTH;
+      const izq = trackPoint(paso, -ROAD_HALF + 0.3);
+      const der = trackPoint(paso, ROAD_HALF - 0.3);
+      pos.push(izq.x, izq.y, izq.z, der.x, der.y, der.z);
+      uv.push(0, avance, 1, avance);
+      if (i < tramos) {
+        const a = i * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    cruce.add(this._mesh(pos, uv, idx,
+      new THREE.MeshBasicMaterial({ map: textura, transparent: true, depthWrite: false }), 0.065));
   }
 
   // ---------------- Retenes de la patria (policías en la carretera) ----------
@@ -1897,6 +2110,7 @@ class Race {
 
     const events = sim.takeEvents();
     this._poseKarts();
+    this._poseVendedoresCruce();
     this._drawBoxes(dt);
     this._drawThings();
     this._drawStartLights();

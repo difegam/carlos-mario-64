@@ -155,6 +155,76 @@ test("las cajas ayudan más a quien va atrás", () => {
   for (const id of ["platano", "verde"]) assert.ok(primero[id] > ultimo[id], id);
 });
 
+test("los carritos del cruce hacen trompear una vez por contacto y dejan pasar por el centro", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [bonice, vive] = sim.vendedoresCruce;
+  const [jugador, porElCentro] = sim.players;
+  const [rival] = sim.rivals;
+  put(sim, jugador, bonice.u, bonice.lateral);
+  put(sim, porElCentro, bonice.u, 0);
+  put(sim, rival, vive.u, vive.lateral);
+  jugador.speed = rival.speed = porElCentro.speed = 55;
+  sim.step(DT, [GAS, GAS]);
+
+  assert.ok(jugador.spin > 0 && jugador.speed < 25);
+  assert.ok(rival.spin > 0 && rival.speed < 25);
+  assert.equal(porElCentro.spin, 0);
+  assert.ok(porElCentro.speed >= 55);
+  const golpes = sim.takeEvents().filter((e) => e.k === "hit" || e.k === "rivalHit");
+  assert.deepEqual(golpes.map((e) => e.k), ["hit", "rivalHit"]);
+  assert.equal(golpes[0].who, jugador.index);
+
+  sim.step(DT, [GAS, GAS]);
+  assert.ok(!kinds(sim).some((k) => k === "hit" || k === "rivalHit"));
+  put(sim, jugador, bonice.u - 0.02, bonice.lateral);
+  sim.step(DT, [GAS, GAS]);
+  put(sim, jugador, bonice.u, bonice.lateral);
+  sim.step(DT, [GAS, GAS]);
+  assert.ok(kinds(sim).includes("hit"));
+  assert.equal(race({ world: 1 }).vendedoresCruce.length, 0);
+});
+
+test("cada carrito llega a ambos extremos de la cebra y gira antes de regresar", () => {
+  const sim = race();
+  const { margen, giro } = sim.track.world.features.cruceVendedores;
+  const borde = sim.track.half - margen;
+  for (const v of sim.vendedoresCruce) {
+    sim.updateVendedoresCruce(0);
+    const anguloIda = v.angulo;
+    assert.equal(v.lateral, v.lado * borde);
+    sim.updateVendedoresCruce(v.duracion / 2);
+    assert.ok(Math.abs(v.lateral) < 0.001);
+    sim.updateVendedoresCruce(v.duracion + giro / 2);
+    assert.equal(v.lateral, -v.lado * borde);
+    assert.ok(Math.abs(Math.cos(v.angulo - anguloIda)) < 0.001);
+    sim.updateVendedoresCruce(v.duracion + giro + 0.1);
+    assert.ok(Math.abs(v.lateral) < borde);
+    assert.ok(Math.cos(v.angulo - anguloIda) < -0.999);
+    sim.updateVendedoresCruce(2 * (v.duracion + giro));
+    assert.equal(v.lateral, v.lado * borde);
+  }
+  const [bonice, vive] = sim.vendedoresCruce;
+  assert.notEqual(bonice.duracion, vive.duracion);
+  assert.ok(Math.abs(bonice.u - vive.u) * sim.track.length > 7);
+});
+
+test("el choque sigue al carrito cuando cambia de lugar sobre la cebra", () => {
+  const sim = race();
+  const [bonice] = sim.vendedoresCruce;
+  const [jugador] = sim.players;
+  const anterior = bonice.lateral;
+  sim.raceTime = bonice.duracion;
+  sim.updateVendedoresCruce();
+  assert.ok(bonice.lateral - anterior > 25);
+
+  put(sim, jugador, bonice.u, anterior);
+  sim.step(DT, [GAS]);
+  assert.equal(jugador.spin, 0);
+  put(sim, jugador, bonice.u, bonice.lateral);
+  sim.step(DT, [GAS]);
+  assert.ok(jugador.spin > 0);
+});
+
 test("nadie atraviesa la valla", () => {
   const sim = race();
   const P = sim.players[0];
