@@ -112,6 +112,7 @@ class RaceReplica {
     const alpha = Math.max(0, Math.min(1, (at - lo.at) / Math.max(1, hi.at - lo.at)));
     const lerp = (x, y) => x + (y - x) * alpha;
 
+    this.sim.updateVendedoresCruce(lerp(lo.s.t, hi.s.t));
     this.sim.racers.forEach((r, i) => {
       // El puesto va con el dato MÁS NUEVO, aunque el carro se dibuje con retardo.
       const row = latest.r[i];

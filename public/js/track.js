@@ -29,11 +29,21 @@ const WORLDS = [
     theme: {
       sky: ["#1f78e0", "#7fc0ff", "#d9f0ff"],
       fog: [0xbfe3ff, 110, 380],
-      hemi: [0xffffff, 0x557733],
+      hemi: [0xffffff, 0xa3ac8c],
       grass: ["#3f9e3f", "#46ab46"],
       wall: ["#f4c20d", "#1d4ed8"],   // bloques azul/amarillo
     },
-    features: {},
+    features: {
+      cruceVendedores: {
+        u: 0.86,
+        margen: 3.8,
+        giro: 0.85,
+        vendedores: [
+          { id: "bonice", lado: -1, separacion: -3.85, duracion: 7.5 },
+          { id: "vive100", lado: 1, separacion: 3.85, duracion: 10 },
+        ],
+      },
+    },
   },
 
   // ---------------- MUNDO 2: lomas, bajadas y túneles ----------------
@@ -61,7 +71,7 @@ const WORLDS = [
     theme: {
       sky: ["#ffd54a", "#ffe9a0", "#eaf7c8"],   // cielo cálido estilo pradera
       fog: [0xf3eab0, 150, 460],
-      hemi: [0xfff3c4, 0x6b8f3a],
+      hemi: [0xfff3c4, 0xb0ad84],
       grass: ["#4fb24a", "#58c152"],
       wall: ["#e84d3d", "#2f8f36"],             // bloques rojo/verde
     },
@@ -109,7 +119,7 @@ const WORLDS = [
     theme: {
       sky: ["#1f9fd0", "#7fd4e8", "#eafbff"],   // cielo de estadio, azul brillante
       fog: [0xdff4ff, 170, 540],
-      hemi: [0xffffff, 0x4f6a44],
+      hemi: [0xffffff, 0xa3ac94],
       grass: ["#49ab49", "#57bb57"],
       wall: ["#ffffff", "#e23b3b"],             // vallas rojo/blanco
     },

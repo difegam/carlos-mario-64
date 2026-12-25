@@ -97,11 +97,152 @@ test("el retén congela, no te vuelve a pillar enseguida y no retiene a rivales"
   assert.equal(P.reten, null);
 });
 
+test("solo el primer retén de cada jugador es largo", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [a, b] = sim.players;
+  const caer = (P) => {
+    put(sim, P, 0.22); P.retenCd = 0;
+    sim._stepRetenes();
+    const { dur } = P.reten;
+    P.reten = null;
+    return dur;
+  };
+  put(sim, b, 0.5);
+  assert.deepEqual([caer(a), caer(a), caer(a)], [3.2, 1, 1]);
+  assert.equal(caer(b), 3.2);
+});
+
+test("avisa del retén solo a quien va derecho hacia él", () => {
+  const sim = race();
+  const P = sim.players[0];
+  const antes = (spot, metros) => spot.u - metros / sim.track.length;
+  const [centro, izquierda] = sim.retenes;
+  put(sim, P, antes(centro, 100));
+  assert.equal(sim.retenAhead(P), true);
+  put(sim, P, antes(centro, 100), 9);            // ya va por otro carril
+  assert.equal(sim.retenAhead(P), false);
+  put(sim, P, antes(izquierda, 100), izquierda.lateral);
+  assert.equal(sim.retenAhead(P), true);
+  put(sim, P, antes(centro, 300));               // todavía lejos
+  assert.equal(sim.retenAhead(P), false);
+  put(sim, P, antes(centro, -20));               // ya lo pasó
+  assert.equal(sim.retenAhead(P), false);
+  put(sim, P, antes(centro, 100));
+  P.retenCd = 4;                                 // recién soltado: ese no lo pilla
+  assert.equal(sim.retenAhead(P), false);
+  P.retenCd = 0;
+  P.finished = true;
+  assert.equal(sim.retenAhead(P), false);
+});
+
+test("las cajas ayudan más a quien va atrás", () => {
+  const sorteo = (place) => {
+    const sim = race();
+    const P = sim.players[0];
+    // el resto de la parrilla, por delante o por detrás del jugador
+    sim.rivals.forEach((r, i) => put(sim, r, i < place - 1 ? 0.6 : 0.4));
+    put(sim, P, 0.5);
+    assert.equal(sim.standings().indexOf(P), place - 1);
+    const veces = Object.fromEntries(POWERS.map((p) => [p.id, 0]));
+    for (let i = 0; i < 4000; i++) { sim._givePower(P); veces[P.heldPower.id]++; }
+    return veces;
+  };
+  const primero = sorteo(1), medio = sorteo(4), ultimo = sorteo(8);
+  for (const id of ["estrella", "rayo", "azul", "blooper"]) {
+    assert.equal(primero[id], 0, id);
+    assert.ok(medio[id] > 0 && medio[id] < ultimo[id], id);
+  }
+  for (const id of ["platano", "verde"]) assert.ok(primero[id] > ultimo[id], id);
+});
+
+test("los carritos del cruce hacen trompear una vez por contacto y dejan pasar por el centro", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [bonice, vive] = sim.vendedoresCruce;
+  const [jugador, porElCentro] = sim.players;
+  const [rival] = sim.rivals;
+  put(sim, jugador, bonice.u, bonice.lateral);
+  put(sim, porElCentro, bonice.u, 0);
+  put(sim, rival, vive.u, vive.lateral);
+  jugador.speed = rival.speed = porElCentro.speed = 55;
+  sim.step(DT, [GAS, GAS]);
+
+  assert.ok(jugador.spin > 0 && jugador.speed < 25);
+  assert.ok(rival.spin > 0 && rival.speed < 25);
+  assert.equal(porElCentro.spin, 0);
+  assert.ok(porElCentro.speed >= 55);
+  const golpes = sim.takeEvents().filter((e) => e.k === "hit" || e.k === "rivalHit");
+  assert.deepEqual(golpes.map((e) => e.k), ["hit", "rivalHit"]);
+  assert.equal(golpes[0].who, jugador.index);
+
+  sim.step(DT, [GAS, GAS]);
+  assert.ok(!kinds(sim).some((k) => k === "hit" || k === "rivalHit"));
+  put(sim, jugador, bonice.u - 0.02, bonice.lateral);
+  sim.step(DT, [GAS, GAS]);
+  put(sim, jugador, bonice.u, bonice.lateral);
+  sim.step(DT, [GAS, GAS]);
+  assert.ok(kinds(sim).includes("hit"));
+  assert.equal(race({ world: 1 }).vendedoresCruce.length, 0);
+});
+
+test("cada carrito llega a ambos extremos de la cebra y gira antes de regresar", () => {
+  const sim = race();
+  const { margen, giro } = sim.track.world.features.cruceVendedores;
+  const borde = sim.track.half - margen;
+  for (const v of sim.vendedoresCruce) {
+    sim.updateVendedoresCruce(0);
+    const anguloIda = v.angulo;
+    assert.equal(v.lateral, v.lado * borde);
+    sim.updateVendedoresCruce(v.duracion / 2);
+    assert.ok(Math.abs(v.lateral) < 0.001);
+    sim.updateVendedoresCruce(v.duracion + giro / 2);
+    assert.equal(v.lateral, -v.lado * borde);
+    assert.ok(Math.abs(Math.cos(v.angulo - anguloIda)) < 0.001);
+    sim.updateVendedoresCruce(v.duracion + giro + 0.1);
+    assert.ok(Math.abs(v.lateral) < borde);
+    assert.ok(Math.cos(v.angulo - anguloIda) < -0.999);
+    sim.updateVendedoresCruce(2 * (v.duracion + giro));
+    assert.equal(v.lateral, v.lado * borde);
+  }
+  const [bonice, vive] = sim.vendedoresCruce;
+  assert.notEqual(bonice.duracion, vive.duracion);
+  assert.ok(Math.abs(bonice.u - vive.u) * sim.track.length > 7);
+});
+
+test("el choque sigue al carrito cuando cambia de lugar sobre la cebra", () => {
+  const sim = race();
+  const [bonice] = sim.vendedoresCruce;
+  const [jugador] = sim.players;
+  const anterior = bonice.lateral;
+  sim.raceTime = bonice.duracion;
+  sim.updateVendedoresCruce();
+  assert.ok(bonice.lateral - anterior > 25);
+
+  put(sim, jugador, bonice.u, anterior);
+  sim.step(DT, [GAS]);
+  assert.equal(jugador.spin, 0);
+  put(sim, jugador, bonice.u, bonice.lateral);
+  sim.step(DT, [GAS]);
+  assert.ok(jugador.spin > 0);
+});
+
 test("nadie atraviesa la valla", () => {
   const sim = race();
   const P = sim.players[0];
   for (let i = 0; i < 600; i++) sim.step(DT, [{ ...GAS, right: true }]);
   assert.ok(Math.abs(P.lateral) <= sim.track.half + 1.5);
+});
+
+test("rozar la valla frena lo mismo a cualquier velocidad de refresco", () => {
+  const speeds = [30, 60, 144].map((fps) => {
+    const sim = race();
+    const P = sim.players[0];
+    put(sim, P, 0, 15);
+    P.speed = MAX_SPEED;
+    for (let i = 0; i < fps * 6; i++) { sim._drive(P, { ...GAS, right: true }, 1 / fps); sim.place(P); }
+    return P.speed;
+  });
+  assert.ok(speeds.every((v) => v < MAX_SPEED * 0.8), speeds.join());
+  assert.ok(Math.max(...speeds) - Math.min(...speeds) < 2, speeds.join());
 });
 
 test("el orden de llegada manda aunque el que ganó siga rodando menos", () => {
@@ -120,4 +261,58 @@ test("la carrera no se entera si cambia el mundo activo", () => {
   const sim = race({ world: 2 });
   assert.equal(sim.track.world.id, WORLDS[2].id);
   assert.ok(MAX_SPEED > 0 && new RaceSim({ track: sim.track, players: [game.CHARACTERS[0]], random: seeded() }));
+});
+
+// Corre la intro; `accel(sim)` dice si el acelerador va pisado en ese paso.
+const salida = (accel) => {
+  const sim = race({ racing: false });
+  for (let i = 0; i < 60 * 9 && sim.raceTime < 0.7; i++) sim.step(DT, [{ ...GAS, accel: accel(sim) }]);
+  return sim;
+};
+const turbo = (sim) => sim.takeEvents().some((e) => e.k === "salida");
+
+test("turbo de salida: solo al pisar justo en verde", () => {
+  const perfecta = salida((sim) => sim.racing);
+  assert.ok(turbo(perfecta));
+  assert.ok(perfecta.players[0].speed > 40);
+  assert.ok(turbo(salida((sim) => sim.racing && sim.raceTime >= 0.35)));
+  assert.ok(!turbo(salida((sim) => sim.racing && sim.raceTime >= 0.55)));
+  assert.ok(!turbo(salida(() => true)), "pisado desde antes no cuenta");
+});
+
+test("turbo de salida: la segunda ventana da menos, y soltar y volver a pisar vale", () => {
+  const boost = (desde) => salida((sim) => sim.racing && sim.raceTime >= desde).players[0].boost;
+  assert.ok(boost(0) > boost(0.35) && boost(0.35) > 0);
+  assert.ok(turbo(salida((sim) => !sim.racing || sim.raceTime >= 0.1)));
+});
+
+test("la retención quita el poder al de adelante, o lo frena si no lleva nada", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [a, b] = sim.players;
+  sim.racers.forEach((r, i) => put(sim, r, 0.1 + i * 0.001));
+  put(sim, a, 0.5); put(sim, b, 0.52);
+  const retener = () => { a.heldPower = power("retencion"); sim._usePower(a); };
+  b.heldPower = power("turbo");
+  retener();
+  assert.equal(b.heldPower, null);
+  assert.equal(b.slow, 0);
+  retener();
+  assert.equal(b.slow, 1);
+  b.slow = 0; b.star = 3; b.heldPower = power("turbo");
+  retener();
+  assert.ok(b.heldPower);
+  assert.equal(b.slow, 0);
+  put(sim, a, 0.9);   // nadie delante: no hace nada
+  retener();
+  assert.equal(a.heldPower, null);
+});
+
+test("el bonice va por el que va delante", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [a, b] = sim.players;
+  sim.racers.forEach((r, i) => put(sim, r, 0.1 + i * 0.001));
+  put(sim, a, 0.5); put(sim, b, 0.52);
+  a.heldPower = power("bonice");
+  sim._usePower(a);
+  assert.equal(sim.projectiles[0].target, b);
 });

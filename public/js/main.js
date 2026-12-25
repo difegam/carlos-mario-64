@@ -7,6 +7,7 @@ const screens = {
   mapselect: document.getElementById("screen-mapselect"),
   worldintro: document.getElementById("screen-worldintro"),
   race: document.getElementById("screen-race"),
+  trackselect: document.getElementById("screen-trackselect"),
   standings: document.getElementById("screen-standings"),
   champion: document.getElementById("screen-champion"),
   online: document.getElementById("screen-online"),
@@ -15,12 +16,15 @@ const screens = {
 };
 
 let state = "title";
-let modeIndex = 0; // 0 = 1 jugador, 1 = 2 jugadores (pantalla dividida)
+let modeIndex = 0; // 0 = 1 jugador, 1 = 2 jugadores (pantalla dividida), 2 = online, 3 = contrarreloj
 let charIndex = 0;
 let cupIndex = 0;  // copa seleccionada en el MAP SELECT
 let selectedCharacter = null;        // 1er jugador (compat)
 let selectedCharacters = [];         // personajes elegidos (1 o 2)
 let numPlayers = 1;                  // 1 o 2 jugadores
+let timeTrial = false;               // modo contrarreloj (un jugador)
+let trialWorld = 0;                  // pista elegida en contrarreloj
+let trialEndedAt = 0;
 let selectingPlayer = 0;            // a quién le toca elegir (0 = J1, 1 = J2)
 let playerPicks = [null, null];     // índice de personaje elegido por cada jugador
 
@@ -123,7 +127,8 @@ function renderModeSelect() {
   });
 }
 
-// Elige un modo: 0 = 1 jugador, 1 = 2 jugadores (pantalla dividida), 2 = ONLINE.
+// Elige un modo: 0 = 1 jugador, 1 = 2 jugadores (pantalla dividida), 2 = ONLINE,
+// 3 = CONTRARRELOJ.
 function chooseMode(i) {
   modeIndex = i;
   renderModeSelect();
@@ -133,7 +138,8 @@ function chooseMode(i) {
     return;
   }
   numPlayers = i === 1 ? 2 : 1;
-  track("mode_select", { players: numPlayers });
+  timeTrial = i === 3;
+  track("mode_select", { players: timeTrial ? "contrarreloj" : numPlayers });
   startCharSelect();
 }
 
@@ -224,6 +230,7 @@ function confirmCharacter() {
     characters: chosen.map((c) => c.name).join(", "),
   });
   document.getElementById("worldintro-face").style.backgroundImage = `url(${selectedCharacter.photo})`;
+  if (timeTrial) { showTrackSelect(); return; }
   cupIndex = 0;
   showScreen("mapselect");
   renderMapSelect();
@@ -363,6 +370,80 @@ function startRace() {
   Sound.music.start(gp.world);
 }
 
+// ---------- CONTRARRELOJ ----------
+// Un récord por mundo, con su recorrido para el fantasma. La copia en memoria
+// mantiene el de esta sesión si el navegador no deja guardar.
+const TRIAL_KEY = "cm64.contrarreloj.v1";
+const trialRecords = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TRIAL_KEY));
+    if (saved && typeof saved === "object") return saved;
+  } catch (_) {}
+  return {};
+})();
+
+function trialRecord(world) {
+  const run = trialRecords[world];
+  return validRun(run, createTrack(world).length) ? run : null;
+}
+
+function saveTrialRun(world, run) {
+  trialEndedAt = performance.now();
+  const best = bestRun(trialRecord(world), run);
+  if (best !== run) return;
+  trialRecords[world] = run;
+  try { localStorage.setItem(TRIAL_KEY, JSON.stringify(trialRecords)); } catch (_) {}
+}
+
+const trackGrid = document.getElementById("track-grid");
+WORLDS.forEach((w, i) => {
+  const box = document.createElement("div");
+  box.className = "track-box";
+  box.innerHTML = `<canvas width="260" height="150"></canvas>
+    <div class="track-name">${w.subtitle}</div><div class="track-record"></div>`;
+  box.addEventListener("click", () => { trialWorld = i; startTrial(); });
+  trackGrid.appendChild(box);
+});
+
+function renderTrackSelect() {
+  [...trackGrid.children].forEach((box, i) => {
+    box.classList.toggle("selected", i === trialWorld);
+  });
+}
+
+function showTrackSelect() {
+  [...trackGrid.children].forEach((box, i) => {
+    const record = trialRecord(i);
+    box.querySelector(".track-record").textContent = record
+      ? `RÉCORD ${formatTime(record.time)} · ${characterById(record.character).name}`
+      : "SIN RÉCORD";
+    drawMapPreview(box.querySelector("canvas"), i);
+  });
+  renderTrackSelect();
+  showScreen("trackselect");
+}
+
+function startTrial() {
+  const world = trialWorld;
+  setWorld(world);
+  track("race_start", { world: WORLDS[world].name, mode: "contrarreloj", players: 1 });
+  showScreen("race");
+  if (Race.current) Race.current.stop();
+  new Race(document.getElementById("race-canvas"), {
+    players: [selectedCharacter],
+    timeTrial: { record: trialRecord(world), onRun: (run) => saveTrialRun(world, run) },
+  }).start();
+  Sound.music.start(world);
+}
+
+function exitTrial() {
+  if (Race.current) Race.current.stop();
+  showTrackSelect();
+}
+
+document.getElementById("trial-repeat").addEventListener("click", startTrial);
+document.getElementById("trial-exit").addEventListener("click", exitTrial);
+
 // ---------- Tabla y podio (también los usa online.js) ----------
 // e = { id, points } (de GranPremio.standings); i = posición (0 = 1º);
 // isMe(id) = ¿es un humano?
@@ -489,7 +570,7 @@ window.addEventListener("keydown", (e) => {
 
     case "mode":
       if (act === "left") { modeIndex = Math.max(0, modeIndex - 1); renderModeSelect(); }
-      if (act === "right") { modeIndex = Math.min(2, modeIndex + 1); renderModeSelect(); }
+      if (act === "right") { modeIndex = Math.min(3, modeIndex + 1); renderModeSelect(); }
       if (act === "ok") chooseMode(modeIndex);
       if (act === "back") showScreen("title");
       break;
@@ -528,12 +609,30 @@ window.addEventListener("keydown", (e) => {
       break;
     }
 
+    case "trackselect": {
+      const last = WORLDS.length - 1;
+      if (act === "right" || act === "down") { trialWorld = Math.min(last, trialWorld + 1); renderTrackSelect(); }
+      if (act === "left" || act === "up") { trialWorld = Math.max(0, trialWorld - 1); renderTrackSelect(); }
+      if (act === "ok" && !e.repeat) { e.preventDefault(); startTrial(); }
+      if (act === "back") showScreen("select");
+      break;
+    }
+
     case "worldintro":
       if (act === "ok") startRace();
       if (act === "back") { showScreen("mapselect"); renderMapSelect(); }
       break;
 
     case "race":
+      if (timeTrial) {
+        if (e.code === "Escape" || (racePhase() === "results" && act === "back")) exitTrial();
+        else if (racePhase() === "results" && act === "ok" && !e.repeat
+          && performance.now() - trialEndedAt > 800) {
+          e.preventDefault();   // que no active además un botón enfocado
+          startTrial();
+        }
+        break;
+      }
       // tras la meta: ENTER/ESC/F pasan a la clasificación del Gran Premio
       if (racePhase() === "results" && (act === "ok" || act === "back")) {
         Race.current.stop();

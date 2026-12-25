@@ -93,6 +93,22 @@ test("con 120 ms de retraso el invitado sigue al anfitrión sin despegarse", () 
   assert.ok(gap < 0.06, `distancia ${gap}`);
 });
 
+test("el invitado interpola el movimiento de los carritos con el reloj de las fotos", () => {
+  const host = race();
+  const sim = race();
+  const replica = new RaceReplica(sim, 0);
+  host.raceTime = 1;
+  replica.receive(wire(snapshotOf(host)), 1000);
+  host.raceTime = 1.2;
+  replica.receive(wire(snapshotOf(host)), 1200);
+  replica.step(DT, 1200, GAS);
+
+  host.updateVendedoresCruce(1.1);
+  assert.deepEqual(sim.vendedoresCruce, host.vendedoresCruce);
+  host.updateVendedoresCruce(1.2);
+  assert.notDeepEqual(sim.vendedoresCruce, host.vendedoresCruce);
+});
+
 test("el invitado ve cajas recogidas, poderes, meta y clasificación del anfitrión", () => {
   const m = match();
   m.host.items[4].active = false; m.host.items[4].respawn = 9;

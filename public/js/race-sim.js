@@ -8,6 +8,7 @@
 //    const sim = new RaceSim({ track, players: [personaje], grid, random });
 //    sim.step(dt, [{ accel, brake, left, right, use }]);   // un input por jugador
 //    sim.takeEvents();                                     // qué acaba de pasar
+//    sim.run();                        // contrarreloj: la vuelta para el fantasma
 //
 //  race.js dibuja lo que hay aquí; race-effects.js decide quién oye y ve cada
 //  evento; race-net.js lo manda a los invitados.
@@ -22,6 +23,8 @@ const ACCEL = 55;
 const BRAKE = 95;
 const STEER = 16;            // desplazamiento lateral por seg a velocidad máxima
 const CENTRIFUGAL = 28;      // deriva muy leve hacia afuera (no "guía" el carro; el volante manda)
+const WALL_MARGIN = 1.2;     // cuánto puede salirse el kart del asfalto antes de tocar la valla
+const WALL_DRAG = 0.9;       // frenado (por segundo) al rozar la valla
 const FIELD_SIZE = 8;        // corredores en pista SIEMPRE (jugadores + rivales), pase lo que pase
 
 // Duración (s) de la intro: toma frontal -> toma trasera -> cada luz del semáforo
@@ -29,6 +32,12 @@ const INTRO_FRONT = 2.0;
 const INTRO_BACK = 1.6;
 const LIGHT_STEP = 1.0;
 
+// Un retén corta la carrera: el primero de cada jugador deja oír al policía; los
+// demás son un frenazo. Se avisa RETEN_WARN unidades antes (~1,6 s a tope).
+const RETEN_FIRST = 3.2, RETEN_AGAIN = 1.0;   // segundos
+const RETEN_WARN = 140;
+// Turbo de salida: pisar el acelerador justo en verde. [antes de (s), turbo (s)]
+const SALIDA = [[0.3, 1.2], [0.5, 0.6]];
 const RETEN_SPOTS = [
   { u: 0.22, lateral: 0 },
   { u: 0.40, lateral: -9 },
@@ -40,14 +49,19 @@ const RETEN_SPOTS = [
 const ITEM_ROWS = [0.12, 0.28, 0.44, 0.60, 0.76, 0.92];
 const ITEM_LANES = [-10, 0, 10];
 
+const GHOST_STEP = 0.1;      // contrarreloj: segundos entre poses grabadas
+
 const NO_INPUT = { accel: false, brake: false, left: false, right: false, use: false };
 
 class RaceSim {
   // track: createTrack(i). players: personajes de los humanos. grid: ids de
   // delante hacia atrás (null = humanos delante). random: como Math.random.
-  constructor({ track, players, grid = null, laps = 3, random = Math.random }) {
+  // timeTrial: el primer jugador corre solo, sin cajas, y se graba su recorrido.
+  constructor({ track, players, grid = null, laps = 3, random = Math.random, timeTrial = false }) {
     this.track = track;
     this.random = random;
+    this.timeTrial = timeTrial;
+    this._samples = [];         // [x, y, z, yaw, roll] cada GHOST_STEP
     this.totalLaps = laps;
     this.raceTime = 0;
     this.phase = "introFront";  // introFront -> introBack -> lights -> racing -> finished
@@ -62,8 +76,14 @@ class RaceSim {
 
     this._buildRacers(players, grid);
     this.retenes = RETEN_SPOTS.map((s) => ({ ...s, ...this._at(s.u, s.lateral) }));
+    const cruce = track.world.features?.cruceVendedores;
+    this.vendedoresCruce = (cruce?.vendedores ?? []).map((v) => ({
+      ...v, u: cruce.u + v.separacion / track.length,
+    }));
+    this.updateVendedoresCruce();
+    this._contactosCruce = new Set();
     this.items = [];
-    for (const u of ITEM_ROWS) {
+    for (const u of timeTrial ? [] : ITEM_ROWS) {
       for (const lateral of ITEM_LANES) {
         this.items.push({ ...this._at(u, lateral), active: true, respawn: 0 });
       }
@@ -90,6 +110,16 @@ class RaceSim {
     return this.projectiles.concat(this.bananas);
   }
 
+  // La vuelta terminada en contrarreloj, lista para guardar; null antes de la meta.
+  run() {
+    const P = this.players[0];
+    if (!this.timeTrial || !P.finished) return null;
+    return {
+      time: this.raceTime, character: P.character.id, length: this.track.length,
+      samples: this._samples,
+    };
+  }
+
   // Eventos desde la última llamada (los tipos están en race-effects.js).
   takeEvents() {
     const events = this._events;
@@ -101,6 +131,7 @@ class RaceSim {
   step(dt, inputs) {
     this.phaseTime += dt;
     if (!this.racing) {
+      this.players.forEach((P, i) => { P.accelHeld = Boolean(inputs[i]?.accel); });
       this._stepIntro();
       this._place();
       return;
@@ -113,6 +144,7 @@ class RaceSim {
       if (P.finished) {
         this._coast(P, dt);   // tras la meta sigue rodando
       } else {
+        this._salida(P, input);
         this._drive(P, input, dt);
         this._countLap(P);
         // el poder se usa al PULSAR, no mientras se mantiene
@@ -127,10 +159,21 @@ class RaceSim {
     this._place();
     // Desde aquí se comparan posiciones: van las de este paso.
     this._stepRetenes();
+    this._stepVendedoresCruce();
     this._stepItems(dt);
     this._stepProjectiles(dt);
     this._stepBananas(dt);
     this._stepCollisions();
+    if (this.timeTrial) this._record();
+  }
+
+  // El tiempo se detiene en la meta, así que la grabación también.
+  _record() {
+    const { x, y, z, yaw, roll } = this.players[0].pose;
+    const round = (n) => Math.round(n * 1000) / 1000;
+    while (this.raceTime >= this._samples.length * GHOST_STEP) {
+      this._samples.push([x, y, z, yaw, roll].map(round));
+    }
   }
 
   // Un paso SOLO del propio kart: la predicción del invitado online. No cuenta
@@ -154,7 +197,7 @@ class RaceSim {
   // Fija dónde y cómo se ve un corredor a partir de u/lateral.
   place(r) {
     // TOPE DURO: nadie pasa la valla, pase lo que pase (choques, centrífuga…).
-    const WALL = this.track.half + 1.2;
+    const WALL = this.track.half + WALL_MARGIN;
     r.lateral = Math.max(-WALL, Math.min(WALL, r.lateral));
     const { f, x, y, z } = this.track.point(r.u, r.lateral);
     r.pos = f;
@@ -194,14 +237,15 @@ class RaceSim {
         u, lastU: u, lateral: place % 2 === 0 ? -5.5 : 5.5, laps: 0, progress: 0,
         speed: 0, heading: 0, steerYaw: 0, wheelSteer: 0, air: null,
         heldPower: null, boost: 0, star: 0, slow: 0, shrink: 0, spin: 0, spinAngle: 0,
-        shake: 0, reten: null, retenCd: 0, useHeld: false,
+        shake: 0, reten: null, retenCd: 0, retenCount: 0, useHeld: false,
         finished: false, finishOrder: 0, pos: null, xz: null, pose: null,
       };
     };
 
     this.players = players.map(racer);
     // Los rivales completan la parrilla hasta FIELD_SIZE corredores en total.
-    this.rivals = others.slice(0, Math.max(0, FIELD_SIZE - players.length)).map((c, i) => ({
+    const field = this.timeTrial ? players.length : FIELD_SIZE;
+    this.rivals = others.slice(0, Math.max(0, field - players.length)).map((c, i) => ({
       ...racer(c, players.length + i),
       skill: 1.1 + this.random() * 0.22,   // todos más rápidos que el jugador; la carrera es dura
       phase: this.random() * Math.PI * 2,
@@ -267,10 +311,10 @@ class RaceSim {
     P.lateral += this._curveAt(P.u) * CENTRIFUGAL * speedPct * dt;
 
     // MURO SÓLIDO: el kart no se pasa de la pista; roza y frena contra la valla
-    const LIMIT = this.track.half + 1.5;
+    const LIMIT = this.track.half + WALL_MARGIN;
     if (P.lateral > LIMIT || P.lateral < -LIMIT) {
       P.lateral = Math.max(-LIMIT, Math.min(LIMIT, P.lateral));
-      if (P.speed > MAX_SPEED * 0.35) { P.speed *= 0.97; P.shake = Math.max(P.shake, 0.06); }
+      if (P.speed > MAX_SPEED * 0.35) { P.speed *= Math.exp(-WALL_DRAG * dt); P.shake = Math.max(P.shake, 0.06); }
     }
     // inclinación del cuerpo (lean) hacia la curva, más marcada.
     // Nota: signo invertido para que el banqueo y el ángulo coincidan con el
@@ -296,6 +340,18 @@ class RaceSim {
     }
     P.lastU = P.u;
     P.u += (P.speed * dt) / this.track.length;
+  }
+
+  // Cuenta solo la primera pisada: quien ya venía acelerando tiene que soltar.
+  _salida(P, input) {
+    const pisa = input.accel && !P.accelHeld;
+    P.accelHeld = input.accel;
+    if (!pisa || P.salidaHecha || P.reten) return;
+    P.salidaHecha = true;
+    const turbo = SALIDA.find(([antes]) => this.raceTime < antes)?.[1];
+    if (!turbo) return;
+    P.boost = Math.max(P.boost, turbo);
+    this._emit("salida", { who: P.index });
   }
 
   _countLap(P) {
@@ -435,7 +491,7 @@ class RaceSim {
 
   _givePower(r) {
     if (r.isPlayer) {
-      r.heldPower = POWERS[(this.random() * POWERS.length) | 0];
+      r.heldPower = this._drawPower(r);
       this._emit("pickup", { who: r.index, power: r.heldPower.id });
       return;
     }
@@ -444,15 +500,34 @@ class RaceSim {
     r.useTimer = 0.4 + this.random() * 1.2;   // lo usan rápido
   }
 
+  // Sorteo de un jugador: entre las papeletas del primero y las del último, según
+  // el puesto en que va.
+  _drawPower(r) {
+    const back = this.standings().indexOf(r) / (this.racers.length - 1);   // 0 = primero, 1 = último
+    const weights = POWERS.map(({ odds: [first, last] }) => first + (last - first) * back);
+    let ticket = this.random() * weights.reduce((a, b) => a + b);
+    return POWERS.find((p, i) => (ticket -= weights[i]) < 0);
+  }
+
   // Los policías solo retienen a humanos: te congelan en vez de darte un poder.
   _stepRetenes() {
     for (const P of this.players) {
       if (P.reten || P.finished || P.retenCd > 0) continue;
       if (!this.retenes.some((g) => near(g, P.xz, 20))) continue;   // radio ~4.5
-      P.reten = { t: 0, dur: 3.2 };
+      P.reten = { t: 0, dur: P.retenCount++ ? RETEN_AGAIN : RETEN_FIRST };
       P.speed = 0;
       P.boost = 0; P.star = 0;
     }
+  }
+
+  // ¿Va P derecho hacia un retén cercano? Si cambia de carril, deja de avisar.
+  retenAhead(P) {
+    if (P.reten || P.finished) return false;
+    return this.retenes.some((g) => {
+      const ahead = (((g.u - P.u) % 1 + 1) % 1) * this.track.length;
+      if (ahead < P.retenCd * MAX_SPEED) return false;   // aún no puede pillarlo
+      return ahead < RETEN_WARN && Math.abs(g.lateral - P.lateral) < 5.5;
+    });
   }
 
   // ---------------- Poderes ----------------
@@ -471,6 +546,7 @@ class RaceSim {
     if (p.trap) this._dropTrap(p, r);
     if (p.ink) this._castInk(r);
     if (p.lightning) this._castLightning(r);
+    if (p.retencion) this._castRetencion(r);
     if (p.shot) {
       const spread = (r.isPlayer && p.shot.spread) || [0];
       for (const offset of spread) this._shoot(p, r, offset, this._aim(p.shot.aim, r));
@@ -501,6 +577,15 @@ class RaceSim {
       this._emit("ink", { who: r.index, ms: 1600 });
     }
     if (caster.isPlayer) this._emit("ink", { who: caster.index, ms: 700 });
+  }
+
+  // Al de adelante le quitan el poder; si no lleva nada, lo frenan.
+  _castRetencion(caster) {
+    const r = this._aim("ahead", caster);
+    if (!r || r.star > 0) return;
+    if (r.heldPower) r.heldPower = null;
+    else r.slow = Math.max(r.slow, 1.0);
+    if (r.isPlayer) this._emit("retencion", { who: r.index });
   }
 
   _dropTrap(p, owner) {
@@ -584,6 +669,43 @@ class RaceSim {
     r.bumpTimer = Math.max(r.bumpTimer, 0.3);
   }
 
+  updateVendedoresCruce(t = this.raceTime) {
+    if (!this.vendedoresCruce.length) return;
+    const { margen, giro } = this.track.world.features.cruceVendedores;
+    const borde = this.track.half - margen;
+    for (const v of this.vendedoresCruce) {
+      const tramo = v.duracion + giro;
+      const ciclo = t % (2 * tramo);
+      const sentido = ciclo < tramo ? -v.lado : v.lado;
+      const tiempo = ciclo % tramo;
+      // Frenan al llegar al borde y giran allí antes de volver a arrancar.
+      const avance = Math.min(1, tiempo / v.duracion);
+      const vuelta = Math.max(0, (tiempo - v.duracion) / giro);
+      v.lateral = -sentido * borde * Math.cos(avance * Math.PI);
+      const { f, x, y, z } = this.track.point(v.u, v.lateral);
+      v.x = x;
+      v.y = y;
+      v.z = z;
+      v.angulo = Math.atan2(sentido * f.normal.x, sentido * f.normal.z)
+        - sentido * Math.PI * vuelta * vuelta * (3 - 2 * vuelta);
+    }
+  }
+
+  _stepVendedoresCruce() {
+    if (!this.vendedoresCruce.length) return;
+    this.updateVendedoresCruce();
+    const radio2 = 4.7 ** 2;  // carrito y vendedor, con margen para el kart
+    for (const r of this.racers) {
+      const encima = !r.finished && this.vendedoresCruce.some((v) => near(v, r.xz, radio2));
+      if (!encima) {
+        this._contactosCruce.delete(r);
+      } else if (!this._contactosCruce.has(r)) {
+        this._contactosCruce.add(r);  // un golpe por pasada, aunque siga tocando el carrito
+        if (r.star <= 0) this._hit(r, 0.75);
+      }
+    }
+  }
+
   // ---------------- Choques ----------------
   // Arcade: "pum" al golpear (un solo impulso), se separan y frenan.
   // Todos contra todos (jugador↔jugador, jugador↔rival, rival↔rival).
@@ -628,6 +750,32 @@ class RaceSim {
     const who = [a, b].filter((r) => r.isPlayer).map((r) => r.index);
     if (who.length) this._emit("bump", { who });
   }
+}
+
+// ---------------- Fantasma ----------------
+// Dónde iba el fantasma a los t segundos de la salida, entre las dos poses vecinas.
+function ghostPose(run, t) {
+  const { samples } = run;
+  const at = Math.max(0, Math.min(samples.length - 1, t / GHOST_STEP));
+  const a = samples[Math.floor(at)], b = samples[Math.ceil(at)], k = at % 1;
+  const mix = (i) => a[i] + (b[i] - a[i]) * k;
+  const turn = Math.atan2(Math.sin(b[3] - a[3]), Math.cos(b[3] - a[3]));
+  return { x: mix(0), y: mix(1), z: mix(2), yaw: a[3] + turn * k, roll: mix(4) };
+}
+
+// ¿Sirve este récord guardado? El largo descarta los de una pista que ya cambió.
+function validRun(run, length) {
+  return Boolean(run)
+    && Number.isFinite(run.time) && run.time > 0
+    && CHARACTERS.some((c) => c.id === run.character)
+    && Math.abs(run.length - length) < 1
+    && Array.isArray(run.samples) && run.samples.length > 0
+    && run.samples.every((s) => Array.isArray(s) && s.length === 5 && s.every(Number.isFinite));
+}
+
+// La más rápida de las dos; en empate se queda la anterior.
+function bestRun(previous, run) {
+  return previous && previous.time <= run.time ? previous : run;
 }
 
 // ¿a y b (en el plano) están a menos de √radius2?

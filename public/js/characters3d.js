@@ -11,7 +11,7 @@ const Characters3D = (() => {
     betty: {
       face: [162, 61, 168, 58], hair: "#17110f", style: "long", wavy: true, bangs: true,
       hairline: [38, -12, -38], outfit: { base: "#a8382c", inner: "#d69a2d", lapels: true },
-      earrings: "#e8b93a",
+      earrings: "#e8b93a", hairLength: 1.04,
     },
     diomedes: {
       face: [167, 26, 153, 55], hair: "#15100d", style: "mullet",
@@ -28,7 +28,7 @@ const Characters3D = (() => {
     },
     jmario: {
       face: [170, 24, 164, 58], hair: "#6b5d52", style: "bald",
-      hairline: [90, 8, -28], outfit: { base: "#17171a", shortSleeves: true }, glasses: true,
+      hairline: [90, 8, -28], outfit: { base: "#17171a", shortSleeves: true },
     },
     elnuevorey: {
       face: [185, 46, 150, 50], hair: "#3a2416", style: "short", child: true,
@@ -38,7 +38,7 @@ const Characters3D = (() => {
     westcol: {
       face: [170, 50, 172, 50], hair: "#121011", style: "short", bangs: true,
       hairline: [34, 6, -22], volume: 0.09, outfit: { base: "#26344d", lapels: true, inner: "#1d5560" },
-      earrings: "#cfd3d8", glasses: true,
+      earrings: "#cfd3d8",
     },
     octaviomesa: {
       face: [161, 66, 158, 46], hair: "#2e2521", style: "short", hat: "sombrero",
@@ -47,12 +47,11 @@ const Characters3D = (() => {
     presi: {
       face: [174, 24, 155, 53], hair: "#3d3a3a", style: "short",
       hairline: [45, 0, -32], volume: 0.11, sweep: -0.4,
-      outfit: { base: "#f3f1ea", lapels: true, inner: "#dedbd2" }, glasses: true,
+      outfit: { base: "#f3f1ea", lapels: true, inner: "#dedbd2" },
     },
     uribito: {
       face: [175, 32, 180, 56], hair: "#cfccc8", style: "short",
       hairline: [46, 6, -26], volume: 0.1, sweep: 0.55, outfit: { base: "#25272e", lapels: true, inner: "#e8c9d2" },
-      glasses: true,
     },
     gallo: {
       face: [176, 32, 158, 48], hair: "#2a1a13", style: "long",
@@ -60,7 +59,7 @@ const Characters3D = (() => {
     },
     epacolombia: {
       face: [187, 80, 182, 48], hair: "#43261a", style: "long", hat: "fiesta",
-      hairline: [38, -16, -40], outfit: { base: "#e8572a", pattern: "confetti" },
+      hairline: [38, -16, -40], outfit: { base: "#e8572a", pattern: "confetti" }, hairLength: 0.94,
     },
     cevichica: {
       face: [127, 50, 131, 41], hair: "#1c110c", style: "afro", child: true,
@@ -70,6 +69,36 @@ const Characters3D = (() => {
   };
 
   const R = 0.74; // medio ancho de la cabeza
+
+  // Ancho, alto, profundidad, mandíbula, pómulos, nariz y mentón.
+  const SCULPTS = {
+    betty:      [0.98, 1.02, 1.00, -0.13, 0.10, 0.08, 0.04],
+    diomedes:   [1.07, 1.00, 1.04,  0.09, 0.07, 0.17, 0.09],
+    yupitayson: [1.04, 1.02, 1.03, -0.04, 0.12, 0.15, 0.06],
+    jijiji:     [1.04, 0.98, 1.02,  0.02, 0.13, 0.11, 0.02],
+    jmario:     [1.06, 1.00, 1.02,  0.05, 0.08, 0.12, 0.07],
+    elnuevorey: [1.06, 0.96, 0.98, -0.14, 0.14, 0.06, 0.02],
+    westcol:    [0.97, 1.04, 1.02,  0.08, 0.06, 0.10, 0.10],
+    octaviomesa:[1.03, 1.03, 1.03,  0.02, 0.12, 0.18, 0.08],
+    presi:      [1.00, 1.04, 1.03,  0.03, 0.07, 0.13, 0.07],
+    uribito:    [0.96, 1.08, 1.04, -0.04, 0.06, 0.17, 0.10],
+    gallo:      [0.98, 1.04, 1.01, -0.10, 0.10, 0.08, 0.05],
+    epacolombia:[0.99, 1.03, 1.01, -0.13, 0.12, 0.08, 0.04],
+    cevichica:  [1.05, 0.97, 1.00, -0.12, 0.15, 0.09, 0.02],
+  };
+  const BODY_WIDTH = {
+    betty: 0.96, diomedes: 1.08, yupitayson: 1.08, jijiji: 1.03,
+    jmario: 1.10, elnuevorey: 0.92, westcol: 1.06, octaviomesa: 1.04,
+    presi: 1.02, uribito: 0.98, gallo: 0.95, epacolombia: 0.97, cevichica: 0.92,
+  };
+  // Centros y radios de los lentes en píxeles de photo3d.
+  const FRAMES = {
+    betty:    [128, 191,  92, 26, 20, "#9d7347", 0.95],
+    jmario:   [137, 186,  91, 21, 13, "#77756e", 0.70],
+    westcol:  [134, 190,  95, 25, 16, "#898077", 0.75],
+    presi:    [127, 179,  93, 23, 15, "#696765", 0.70],
+    uribito:  [138, 192,  97, 24, 16, "#888785", 0.70],
+  };
 
   // ---------------- Utilidades ----------------
   const matCache = new Map();
@@ -206,7 +235,17 @@ const Characters3D = (() => {
 
   // Cabeza esculpida: la textura se proyecta desde el frente y se estira hacia
   // la nuca (que queda color piel, tapada por el pelo).
-  function headGeometry(ry) {
+  function headPoint(x, y, z, ry, sculpt) {
+    const low = Math.max(0, -y), front = Math.max(0, z);
+    const bump = (cx, cy, sx, sy) => Math.exp(-((x - cx) ** 2) / sx - ((y - cy) ** 2) / sy);
+    const nose = bump(0, -0.12, 0.012, 0.035) * (0.09 + sculpt[5]);
+    const cheeks = (bump(0.43, -0.17, 0.055, 0.045) + bump(-0.43, -0.17, 0.055, 0.045)) * sculpt[4];
+    const chin = bump(0, -0.76, 0.16, 0.035) * sculpt[6];
+    return new THREE.Vector3(x * R * (1 - 0.14 * low * low + sculpt[3] * low * low),
+      y * ry, z * R * (z > 0 ? 0.94 : 1.0) + front * (nose + cheeks + chin));
+  }
+
+  function headGeometry(ry, sculpt) {
     const geo = new THREE.SphereGeometry(1, 64, 48);
     const p = geo.attributes.position, uv = geo.attributes.uv;
     for (let i = 0; i < p.count; i++) {
@@ -216,15 +255,47 @@ const Characters3D = (() => {
       const len = Math.hypot(x, y) || 1;
       uv.setXY(i, 0.5 + (x / len) * rad * 0.5, 0.5 + (y / len) * rad * 0.5);
 
-      const low = Math.max(0, -y);
-      const nose = Math.exp(-(x * x) / 0.012 - ((y + 0.12) * (y + 0.12)) / 0.02) * (z > 0 ? 1 : 0);
-      p.setXYZ(i,
-        x * R * (1 - 0.14 * low * low),
-        y * ry,
-        z * R * (z > 0 ? 0.94 : 1.0) + nose * 0.09);
+      const point = headPoint(x, y, z, ry, sculpt);
+      p.setXYZ(i, point.x, point.y, point.z);
     }
     geo.computeVertexNormals();
     return geo;
+  }
+
+  function addFrames(head, look, ry, sculpt, frame) {
+    const [left, right, cy, rx, fy, color, round] = frame;
+    const [fx, , chin, hw] = look.face;
+    const scale = R * 0.95 / hw, imageCY = chin - ry * 0.94 / scale;
+    // Proyecta el borde sobre la misma superficie y coordenadas que la textura.
+    const point = (px, py) => {
+      let x = (px - fx) * 0.95 / hw;
+      let y = (imageCY - py) * 0.95 / hw * R / ry;
+      const len = Math.hypot(x, y);
+      if (len > 0.98) { x *= 0.98 / len; y *= 0.98 / len; }
+      const p = headPoint(x, y, Math.sqrt(1 - x * x - y * y), ry, sculpt);
+      p.z += 0.018;
+      return p;
+    };
+    const material = mat(color);
+    [left, right].forEach((cx) => {
+      const pts = [];
+      const signed = (n) => Math.sign(n) * Math.abs(n) ** round;
+      for (let i = 0; i < 32; i++) {
+        const a = i / 32 * Math.PI * 2;
+        pts.push(point(cx + rx * signed(Math.cos(a)), cy + fy * signed(Math.sin(a))));
+      }
+      add(head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 32, 0.018, 6, true), material);
+    });
+    const a = point(left + rx * 0.85, cy - fy * 0.5);
+    const b = point(right - rx * 0.85, cy - fy * 0.5);
+    const middle = a.clone().lerp(b, 0.5); middle.y += 0.025; middle.z += 0.02;
+    add(head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([a, middle, b]), 8, 0.018, 6, false), material);
+    [-1, 1].forEach((side) => {
+      const start = point(side < 0 ? left - rx : right + rx, cy);
+      const end = new THREE.Vector3(side * R * 1.02, start.y - 0.04, -0.08);
+      const mid = start.clone().lerp(end, 0.55); mid.x += side * 0.025;
+      add(head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([start, mid, end]), 12, 0.016, 6, false), material);
+    });
   }
 
   // ---------------- Pelo ----------------
@@ -309,6 +380,37 @@ const Characters3D = (() => {
     }
   }
 
+  // Mechones aplanados orientados hacia fuera de la cabeza.
+  function hairLock(parent, material, points, width, thickness) {
+    const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+    const positions = [], uvs = [], indices = [];
+    const steps = 12, sides = 8;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, center = curve.getPoint(t), tangent = curve.getTangent(t);
+      const outward = new THREE.Vector3(center.x, 0, center.z).normalize();
+      const across = new THREE.Vector3().crossVectors(tangent, outward).normalize();
+      const normal = new THREE.Vector3().crossVectors(across, tangent).normalize();
+      const taper = Math.max(0.04, Math.sin(Math.PI * (0.25 + 0.75 * t)) ** 0.45);
+      for (let j = 0; j <= sides; j++) {
+        const a = j / sides * Math.PI * 2;
+        const p = center.clone().addScaledVector(across, Math.cos(a) * width * taper)
+          .addScaledVector(normal, Math.sin(a) * thickness * taper);
+        positions.push(p.x, p.y, p.z);
+        uvs.push(j / sides, t);
+        if (i < steps && j < sides) {
+          const n = i * (sides + 1) + j, next = n + sides + 1;
+          indices.push(n, next, n + 1, n + 1, next, next + 1);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setIndex(indices);
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    add(parent, geo, material);
+  }
+
   function addHair(head, look, ry, hairMat, seed) {
     if (look.style === "bald") {
       add(head, hairCap(look, ry, 0.002, 0), mat(look.hair, { side: THREE.DoubleSide, transparent: true, opacity: 0.32 }));
@@ -327,20 +429,57 @@ const Characters3D = (() => {
     if (look.style === "long") {
       // melena: mechones que bajan por detrás y por los lados de la cara
       const rand = rng(seed);
-      const locks = 17;
+      const pos = [], uv = [], idx = [];
+      const cols = 64, rows = 16, length = look.hairLength || 0.86;
+      // Una superficie continua une los mechones en la nuca.
+      for (let j = 0; j <= rows; j++) {
+        const t = j / rows;
+        for (let i = 0; i <= cols; i++) {
+          const phi = 1.25 + i / cols * (Math.PI * 2 - 2.5);
+          const wave = Math.sin(phi * 12 + t * (look.wavy ? 6 : 2));
+          const radius = R * (0.99 + 0.23 * Math.sin(t * Math.PI * 0.8) + 0.025 * wave);
+          const y = 0.24 - t * (1.42 * length + 0.045 * t * Math.cos(phi * 12));
+          pos.push(Math.sin(phi) * radius, y, Math.cos(phi) * radius - 0.04);
+          uv.push(i / cols, t);
+          if (j < rows && i < cols) {
+            const a = j * (cols + 1) + i, b = a + cols + 1;
+            idx.push(a, b, a + 1, a + 1, b, b + 1);
+          }
+        }
+      }
+      const curtain = new THREE.BufferGeometry();
+      curtain.setIndex(idx);
+      curtain.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      curtain.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+      curtain.computeVertexNormals();
+      add(head, curtain, hairMat);
+      const locks = 9;
       for (let i = 0; i < locks; i++) {
         const phi = 1.25 + (i / (locks - 1)) * (Math.PI * 2 - 2.5);
         const s = Math.sin(phi), c = Math.cos(phi);
         const w = look.wavy ? 0.07 : 0.015;
         const pts = [];
-        const end = -1.2 - rand() * 0.2;
+        const end = -(1.13 + rand() * 0.12) * length;
         for (let j = 0; j <= 5; j++) {
           const t = j / 5;
           const rr = R * (0.93 + 0.22 * Math.sin(t * Math.PI * 0.8));
           const wave = w * Math.sin(t * 13 + i) * (t > 0.2 ? 1 : 0);
           pts.push([s * (rr + wave), 0.2 + (end - 0.2) * t, c * rr * (c < 0 ? 0.95 : 0.6) - 0.04 + wave]);
         }
-        limb(head, hairMat, pts, 0.13);
+        hairLock(head, hairMat, pts, 0.21 + rand() * 0.035, 0.055);
+      }
+      const shine = new THREE.MeshPhongMaterial({
+        color: new THREE.Color(look.hair).lerp(new THREE.Color("#806955"), 0.16),
+        emissive: 0x100c09, specular: 0x362b24, shininess: 14, side: THREE.DoubleSide,
+      });
+      for (let i = 0; i < 5; i++) {
+        const phi = 1.65 + i / 4 * (Math.PI * 2 - 3.3), pts = [];
+        for (let j = 0; j <= 5; j++) {
+          const t = j / 5, a = phi + (look.wavy ? 0.055 : 0.015) * Math.sin(t * 7 + i);
+          const r = R * (0.99 + 0.23 * Math.sin(t * Math.PI * 0.8)) + 0.025;
+          pts.push([Math.sin(a) * r, 0.22 - t * 1.30 * length, Math.cos(a) * r - 0.04]);
+        }
+        hairLock(head, shine, pts, 0.035, 0.018);
       }
     }
   }
@@ -379,10 +518,12 @@ const Characters3D = (() => {
   function buildHead(character, look, skinMats, seed, aniso) {
     const head = new THREE.Group();
     const k = R / 0.62; // ojeras, gafas y sombreros se diseñaron para 0.62
-    const ry = R * (look.child ? 1.03 : 1.09);
+    const sculpt = SCULPTS[character.id] || SCULPTS.jijiji;
+    const ry = R * (look.child ? 1.03 : 1.09) * sculpt[1];
+    head.scale.set(sculpt[0], 1, sculpt[2]);
     const tex = faceTexture(character, look, ry, skinMats, aniso);
     // un poco de luz propia para que la cara no se apague en los circuitos oscuros
-    add(head, headGeometry(ry), new THREE.MeshLambertMaterial({
+    add(head, headGeometry(ry, sculpt), new THREE.MeshLambertMaterial({
       map: tex, color: 0xd6d6d6, emissive: 0x262626, emissiveMap: tex,
     }));
     const skin = skinMats[0];
@@ -391,13 +532,13 @@ const Characters3D = (() => {
       const ear = ball(head, skin, 0.13 * k, side * R * 0.98, -0.07, -0.06, 0.55, 1.15, 0.85);
       ear.rotation.z = -side * 0.12;
       if (look.earrings) ball(head, mat(look.earrings), 0.055, side * R * 1.07, -0.22, -0.02);
-      if (look.glasses) {
-        limb(head, mat("#8d929b"), [[side * 0.56, 0.06, 0.46], [side * 0.73, 0.06, 0.18], [side * 0.75, 0.0, -0.06]], 0.018);
-      }
     });
 
+    if (FRAMES[character.id]) addFrames(head, look, ry, sculpt, FRAMES[character.id]);
+
     const hairMat = new THREE.MeshPhongMaterial({
-      color: new THREE.Color(look.hair), side: THREE.DoubleSide, specular: 0x2c2622, shininess: 14,
+      color: new THREE.Color(look.hair), side: THREE.DoubleSide,
+      emissive: 0x100d0b, specular: 0x2c2622, shininess: 14,
     });
     addHair(head, look, ry, hairMat, seed);
     if (look.hat) addHat(head, look.hat, ry, k);
@@ -449,7 +590,7 @@ const Characters3D = (() => {
   }
 
   // Torso, brazos, manos, piernas y zapatos, sentado y agarrando el volante.
-  function buildBody(group, look, skinMats, aniso) {
+  function buildBody(group, look, skinMats, aniso, id) {
     const o = look.outfit;
     const tex = shirtTexture(o, aniso);
     tex.wrapS = THREE.RepeatWrapping;
@@ -462,8 +603,47 @@ const Characters3D = (() => {
       .map((p) => new THREE.Vector2(p[0], p[1]));
     // phiStart=PI deja el centro de la textura mirando hacia adelante (+Z)
     const torso = add(group, new THREE.LatheGeometry(torsoPts, 40, Math.PI), shirt, 0, 0.82, -0.42);
-    torso.scale.set(1, 1, 0.72);
+    const width = BODY_WIDTH[id] || 1;
+    torso.scale.set(width, 1, 0.72);
     torso.rotation.x = 0.06;
+
+    // Costuras y piezas de ropa con relieve, visibles también desde atrás.
+    const edge = mat(o.inner || "#72767c");
+    const seam = (points, radius = 0.014) => add(group,
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p))),
+        12, radius, 6, false), edge);
+    if (o.lapels || o.collar) {
+      seam([[-0.36 * width, 1.77, -0.66], [0, 1.79, -0.76], [0.36 * width, 1.77, -0.66]]);
+    }
+    if (o.lapels) {
+      seam([[0, 1.76, -0.79], [0, 1.48, -0.79], [0, 1.10, -0.76]], 0.01);
+      [-1, 1].forEach((s) => {
+        const shape = new THREE.Shape();
+        shape.moveTo(s * 0.10, 1.84);
+        shape.lineTo(s * 0.32, 1.75);
+        shape.lineTo(s * 0.26, 1.69);
+        shape.lineTo(s * 0.34, 1.66);
+        shape.lineTo(s * 0.09, 1.40);
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.018, bevelEnabled: false });
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i), y = pos.getY(i), localY = y - 0.82;
+          let radius = torsoPts[torsoPts.length - 1].x;
+          for (let j = 1; j < torsoPts.length; j++) {
+            const a = torsoPts[j - 1], b = torsoPts[j];
+            if (localY >= a.y && localY <= b.y) {
+              radius = a.x + (b.x - a.x) * (localY - a.y) / (b.y - a.y);
+              break;
+            }
+          }
+          const z = -0.42 + localY * 0.06 + 0.72 * Math.sqrt(Math.max(0, radius * radius - (x / width) ** 2));
+          pos.setZ(i, pos.getZ(i) + z + 0.015);
+        }
+        geo.computeVertexNormals();
+        add(group, geo, sleeve);
+      });
+    }
 
     add(group, new THREE.CylinderGeometry(0.15, 0.17, 0.3, 14), skin, 0, 1.93, -0.36);
     if (o.collar || o.lapels || o.tie) {
@@ -475,9 +655,9 @@ const Characters3D = (() => {
     }
 
     [-1, 1].forEach((s) => {
-      ball(group, sleeve, 0.2, s * 0.43, 1.65, -0.4);
+      ball(group, sleeve, 0.2, s * 0.43 * width, 1.65, -0.4);
       const elbow = [s * 0.62, 1.3, -0.08];
-      limb(group, sleeve, [[s * 0.44, 1.66, -0.4], [s * 0.6, 1.47, -0.28], elbow], 0.14);
+      limb(group, sleeve, [[s * 0.44 * width, 1.66, -0.4], [s * 0.6, 1.47, -0.28], elbow], 0.14);
       limb(group, o.shortSleeves ? skin : sleeve, [elbow, [s * 0.5, 1.27, 0.24], [s * 0.34, 1.38, 0.52]], 0.105);
       // mano con pulgar y dedos cerrados sobre el volante
       ball(group, skin, 0.14, s * 0.33, 1.4, 0.58, 0.95, 1.05, 0.9);
@@ -608,7 +788,7 @@ const Characters3D = (() => {
     const skinMats = [new THREE.MeshLambertMaterial({ color: 0xc98d66, emissive: 0x1a0d08 })];
     const driver = new THREE.Group();
     group.add(driver);
-    buildBody(driver, look, skinMats, opts.anisotropy);
+    buildBody(driver, look, skinMats, opts.anisotropy, character.id);
     const { head, ry } = buildHead(character, look, skinMats, seed, opts.anisotropy);
     head.position.set(0, 1.93 + ry * 0.86, -0.32);
     driver.add(head);

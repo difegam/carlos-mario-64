@@ -34,3 +34,4 @@ node_modules/
 !/promo/icons/logo-wordmark.svg
 !/promo/icons/logo-512.png
 !/promo/icons/logo-1024.png
+docs/*

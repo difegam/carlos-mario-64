@@ -6,6 +6,13 @@
 // propias texturas a partir de ellas).
 THREE.Cache.enabled = true;
 
+// Por segundo, para que se vea igual a 30, 60 o 144 fps.
+const CAM_FOLLOW = 9.05;      // rapidez con la que la cámara persigue al kart
+const CAM_FOLLOW_NET = 13.4;  // ídem para el invitado online
+const WHEEL_SPIN = 1.8;       // giro de las ruedas por unidad de velocidad
+
+const SHELF = 32;   // ancho del terreno plano junto a la pista (mundos con lomas)
+
 // ¿Qué tiene delante quien mira esta pantalla?
 //   "racing"   corriendo (o en la intro)
 //   "results"  con los resultados delante, aunque otros sigan corriendo
@@ -13,6 +20,12 @@ THREE.Cache.enabled = true;
 function racePhase() {
   if (!Race.current) return "menu";
   return Race.current.resultsShown ? "results" : "racing";
+}
+
+// 75.3 -> 1'15"30
+function formatTime(t) {
+  const pad = (n) => String(Math.floor(n)).padStart(2, "0");
+  return `${Math.floor(t / 60)}'${pad(t % 60)}"${pad((t * 100) % 100)}`;
 }
 
 class Race {
@@ -23,10 +36,13 @@ class Race {
   // grid: orden de parrilla (ids, de delante hacia atrás)
   // onFinish(ids): orden de llegada, al salir los resultados
   // net: { role: "host" | "guest", localIndex } si es online
-  constructor(canvas, { players, grid, onFinish = null, net = null }) {
+  // timeTrial: { record, onRun } corre solo contra el fantasma de `record`
+  // (null la primera vez); onRun(vuelta) al cruzar la meta.
+  constructor(canvas, { players, grid, onFinish = null, net = null, timeTrial = null }) {
     this.canvas = canvas;
     this.onFinish = onFinish;
     this.net = net;
+    this.timeTrial = timeTrial;
     this.world = WORLD;                  // mundo activo (ya fijado por setWorld)
     this.running = false;
     this.resultsShown = false;
@@ -36,7 +52,7 @@ class Race {
     this._onKeyUp = (e) => { this.keys[e.code] = false; };
     this._loop = this._loop.bind(this);
 
-    this.sim = new RaceSim({ track: TRACK, players, grid });
+    this.sim = new RaceSim({ track: TRACK, players, grid, timeTrial: Boolean(timeTrial) });
     this.replica = net && net.role === "guest" ? new RaceReplica(this.sim, net.localIndex) : null;
     this.players = this.sim.players;
     this.racers = this.sim.racers;
@@ -48,6 +64,7 @@ class Race {
     this._initThree();
     this._buildWorld();
     this._buildKarts();
+    this._buildGhost();
     this._buildSprites();
     this._buildHUD();
   }
@@ -107,9 +124,11 @@ class Race {
     this.maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
     const night = !!th.night;
-    scene.add(new THREE.HemisphereLight(th.hemi[0], th.hemi[1], night ? 0.85 : 1.05));
+    // De día, cielo + sol suman ~1 sobre el piso: más que eso quema los colores
+    // (el asfalto se veía blanco y el césped neón).
+    scene.add(new THREE.HemisphereLight(th.hemi[0], th.hemi[1], night ? 0.85 : 0.6));
     // De día: sol blanco fuerte. De noche: luz de luna azulada y tenue.
-    const sun = new THREE.DirectionalLight(night ? 0x9fb4ff : 0xffffff, night ? 0.3 : 0.75);
+    const sun = new THREE.DirectionalLight(night ? 0x9fb4ff : 0xffffff, night ? 0.3 : 0.48);
     sun.position.set(80, 160, 60);
     scene.add(sun);
     if (night) {
@@ -137,6 +156,7 @@ class Race {
     // para que nunca cubra la carretera ni el kart (antes "el pasto tapaba").
     const hasHills = !!(this.world.features && this.world.features.bigHills);
     const GROUND_Y = hasHills ? -7 : -0.3;
+    this.groundY = GROUND_Y;
 
     // Césped
     const grassTex = this._grassTexture();
@@ -153,7 +173,7 @@ class Race {
     const roadTex = this._roadTexture();
     roadTex.wrapT = THREE.RepeatWrapping;
     roadTex.wrapS = THREE.ClampToEdgeWrapping;
-    roadTex.repeat.set(1, segs / 6);
+    roadTex.repeat.set(1, 1 / 6);   // la UV ya cuenta segmentos: 1 textura cada 6
     roadTex.anisotropy = this.maxAniso;
 
     const positions = [], uvs = [];
@@ -162,7 +182,7 @@ class Race {
     const rumbleR = { pos: [], uv: [] };
     const wall = { pos: [], uv: [] };    // muro derecho (a rayas)
     const wallL = { pos: [], uv: [] };   // muro izquierdo (a rayas)
-    const skirt = { pos: [], uv: [], idx: [] };   // faldón que baja la pista al terreno
+    const bank = { pos: [], uv: [], idx: [] };    // terraplén que une la pista con el terreno
     const RUMBLE = 2.2, WALL_H = 3.5;
     // (hasHills y GROUND_Y se definieron arriba, junto al césped)
 
@@ -192,26 +212,32 @@ class Race {
       wallL.pos.push(wlx, ey, wlz, wlx, ey + WALL_H, wlz);
       wallL.uv.push(u, 0, u, 1);
 
-      // faldón de césped: dos paredes verticales que bajan de los bordes al suelo
+      // terraplén: a cada lado, una franja plana (donde se apoyan árboles, casas
+      // y vallas) y luego una ladera que baja hasta el césped
       if (hasHills) {
-        const olx = lx - n.x * RUMBLE, olz = lz - n.z * RUMBLE;   // borde exterior izq
-        const orx = rx + n.x * (RUMBLE + 0.5), orz = rz + n.z * (RUMBLE + 0.5);
-        // base del faldón: nunca por encima de la pista (evita faldón invertido)
-        const gy = Math.min(GROUND_Y, ey - 0.01);
-        // orden: izq-top, izq-ground, der-top, der-ground (dos tiras)
-        skirt.pos.push(olx, ey, olz, olx, gy, olz, orx, ey, orz, orx, gy, orz);
-        skirt.uv.push(0, 0, 0, 1, 0, 0, 0, 1);
+        const inner = ROAD_HALF + RUMBLE, shelf = ROAD_HALF + SHELF;
+        const foot = shelf + this._bankRun(ey);
+        for (const side of [-1, 1]) {
+          for (const d of [inner, shelf, foot]) {
+            const x = f.pos.x + n.x * d * side, z = f.pos.z + n.z * d * side;
+            // el borde interior sube hasta la pista para no dejar rendija
+            bank.pos.push(x, d === inner ? ey : this._groundAt(ey, d), z);
+            bank.uv.push(x / 25, z / 25);
+          }
+        }
       }
 
       if (i < segs) {
         const a = i * 2;
         indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
         if (hasHills) {
-          const s = i * 4;   // 4 vértices de faldón por segmento
-          // tira izquierda (vértices s, s+1 y s+4, s+5)
-          skirt.idx.push(s, s + 1, s + 4, s + 1, s + 5, s + 4);
-          // tira derecha (vértices s+2, s+3 y s+6, s+7)
-          skirt.idx.push(s + 2, s + 3, s + 6, s + 3, s + 7, s + 6);
+          // 6 vértices por segmento: 3 a la izquierda y 3 a la derecha
+          for (const k of [0, 1, 3, 4]) {
+            const s = i * 6 + k, t = s + 6;
+            // el lado derecho se recorre al revés para que ambas caras miren arriba
+            if (k < 3) bank.idx.push(s, t, s + 1, s + 1, t, t + 1);
+            else bank.idx.push(s, s + 1, t, s + 1, t + 1, t);
+          }
         }
       }
     }
@@ -220,8 +246,8 @@ class Race {
       new THREE.MeshLambertMaterial({ map: roadTex }), 0.01));
 
     const rumbleMat = new THREE.MeshLambertMaterial({ map: this._rumbleTexture() });
-    rumbleMat.map.wrapS = THREE.RepeatWrapping;
-    rumbleMat.map.repeat.set(segs / 3, 1);
+    rumbleMat.map.wrapS = rumbleMat.map.wrapT = THREE.RepeatWrapping;
+    rumbleMat.map.repeat.set(1 / 3, 1);   // la UV ya cuenta segmentos: 1 textura cada 3
     rumbleMat.map.rotation = Math.PI / 2;
     for (const r of [rumbleL, rumbleR]) this.scene.add(this._mesh(r.pos, r.uv, indices, rumbleMat));
 
@@ -232,12 +258,12 @@ class Race {
     const wallMat = new THREE.MeshLambertMaterial({ map: wallTex, side: THREE.DoubleSide });
     for (const w of [wall, wallL]) this.scene.add(this._mesh(w.pos, w.uv, indices, wallMat));
 
-    // Faldón de césped bajo la pista (solo mundos con lomas)
-    if (hasHills && skirt.pos.length) {
-      const skirtMat = new THREE.MeshLambertMaterial({
-        color: new THREE.Color(this.world.theme.grass[0]), side: THREE.DoubleSide,
-      });
-      this.scene.add(this._mesh(skirt.pos, skirt.uv, skirt.idx, skirtMat));
+    // Terraplén de césped junto a la pista (solo mundos con lomas)
+    if (hasHills) {
+      const bankTex = this._grassTexture();
+      bankTex.repeat.set(1, 1);   // la UV ya va en unidades de textura
+      this.scene.add(this._mesh(bank.pos, bank.uv, bank.idx,
+        new THREE.MeshLambertMaterial({ map: bankTex })));
     }
 
     // Línea de meta
@@ -264,6 +290,7 @@ class Race {
     if (feat.christmas) this._buildChristmasTown();
     if (feat.anoViejos) this._buildAnoViejos(feat.anoViejos);
     if (feat.fireworks) this._buildFireworks();
+    if (feat.cruceVendedores) this._buildCruceVendedores(feat.cruceVendedores.u);
 
     // Vallas publicitarias y tiendas con logos (no en el pueblo navideño de noche)
     if (!this.world.theme.night) {
@@ -359,11 +386,223 @@ class Race {
     const signSize = 7;
     const signMat = new THREE.MeshBasicMaterial({ map: logoTex });
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(signSize, signSize), signMat);
-    sign.position.set(0, Hh + signSize / 2 - 1, D / 2 + 0.3); g.add(sign);
+    sign.position.set(0, Hh + signSize / 2 - 1, D / 2 + 0.35); g.add(sign);
     // marco del letrero
     const signFrame = new THREE.Mesh(new THREE.BoxGeometry(signSize + 0.8, signSize + 0.8, 0.4), bandMat);
     signFrame.position.set(0, Hh + signSize / 2 - 1, D / 2 + 0.1); g.add(signFrame);
     return g;
+  }
+
+  // Los vendedores ocupan la cebra; los postes quedan detrás de las vallas.
+  _buildCruceVendedores(u) {
+    const cruce = new THREE.Group();
+    cruce.name = "cruce-vendedores";
+    this.scene.add(cruce);
+    this._buildCebra(cruce, u);
+
+    const caja = new THREE.BoxGeometry(1, 1, 1);
+    const esfera = new THREE.SphereGeometry(1, 12, 8);
+    const cilindro = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+    const plano = new THREE.PlaneGeometry(1, 1);
+    const mate = (color) => new THREE.MeshLambertMaterial({ color });
+    const negro = mate(0x222a31);
+    const amarillo = mate(0xffcd22);
+    const azul = mate(0x2045a8);
+    const verde = mate(0x008968);
+    const lima = mate(0xc3eb42);
+    const blanco = mate(0xfff3d9);
+    const piel = mate(0xba754c);
+    const pelo = mate(0x251916);
+    const fresa = mate(0xe73a58);
+    const mango = mate(0xffa629);
+    const concreto = mate(0xa6a39a);
+
+    function pieza(grupo, geo, mat, x, y, z, ancho, alto, fondo) {
+      const malla = new THREE.Mesh(geo, mat);
+      malla.position.set(x, y, z);
+      malla.scale.set(ancho, alto, fondo);
+      grupo.add(malla);
+      return malla;
+    }
+
+    function grupoEn(u, lateral, haciaLaPista) {
+      const grupo = new THREE.Group();
+      const { f, x, y, z } = trackPoint(u, lateral);
+      const direccion = haciaLaPista ? f.normal : f.tangent;
+      const signo = haciaLaPista ? Math.sign(lateral) : 1;
+      grupo.position.set(x, y, z);
+      grupo.rotation.y = Math.atan2(-direccion.x * signo, -direccion.z * signo);
+      cruce.add(grupo);
+      return grupo;
+    }
+
+    for (const lado of [-1, 1]) {
+      const anden = grupoEn(u, (ROAD_HALF + 8) * lado, true);
+      pieza(anden, caja, concreto, 0, 0.73, 0, 34, 1.94, 8.6);
+      pieza(anden, caja, blanco, 0, 1.75, 4.1, 34, 0.18, 0.46);
+
+      const señal = grupoEn(u - 7 / TRACK_LENGTH, (ROAD_HALF + 4.5) * lado, false);
+      const brazo = -7 * lado;
+      pieza(señal, cilindro, negro, 0, 4.7, 0, 0.56, 9.4, 0.56);
+      pieza(señal, caja, negro, brazo / 2, 9.25, 0, 7, 0.36, 0.36);
+      pieza(señal, caja, negro, brazo, 8.36, 0, 1.46, 3.8, 0.86);
+      [0x591e28, 0x7d561c, 0x4eff87].forEach((color, i) => {
+        const y = 9.51 - i * 1.14;
+        pieza(señal, caja, negro, brazo, y + 0.38, 0.55, 1.13, 0.18, 0.61);
+        pieza(señal, esfera, new THREE.MeshBasicMaterial({ color }), brazo, y, 0.47, 0.43, 0.43, 0.18);
+      });
+    }
+
+    const letrero = (texto, fondo, color) => {
+      const mapa = this._canvasTexture((ctx, w, h) => {
+        ctx.fillStyle = fondo;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = color;
+        ctx.font = "italic bold 75px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(texto, w / 2, h / 2 + 3, w - 24);
+      }, 384, 112);
+      return new THREE.MeshBasicMaterial({ map: mapa });
+    };
+    const bonice = letrero("BonIce", "#1944a2", "#fcdb32");
+    const vive = letrero("VIVE 100", "#172b28", "#dbff57");
+    const grupos = new Map(this.sim.vendedoresCruce.map((v) => {
+      const grupo = new THREE.Group();
+      grupo.name = "vendedor-" + v.id;
+      grupo.position.set(v.x, v.y + 0.07, v.z);
+      grupo.rotation.y = v.angulo;
+      cruce.add(grupo);
+      return [v.id, { grupo, v }];
+    }));
+    const { grupo: grupoBonice } = grupos.get("bonice");
+    const { grupo: grupoVive } = grupos.get("vive100");
+
+    function carrito(grupo, cuerpo, borde, marca) {
+      const carro = new THREE.Group();
+      grupo.add(carro);
+      pieza(carro, caja, cuerpo, 0, 2.21, 0, 5.25, 3.15, 2.8);
+      pieza(carro, caja, borde, 0, 3.64, 0, 5.5, 0.34, 3.04);
+      pieza(carro, plano, marca, 0, 2.31, 1.42, 4.75, 1.38, 1);
+      for (const lado of [-1, 1]) {
+        pieza(carro, plano, marca, lado * 2.64, 2.31, 0, 2.67, 1.02, 1).rotation.y = lado * Math.PI / 2;
+        for (const z of [-0.95, 0.95]) {
+          pieza(carro, cilindro, negro, lado * 2.56, 0.64, z, 1.24, 0.43, 1.24).rotation.z = Math.PI / 2;
+          pieza(carro, cilindro, blanco, lado * 2.8, 0.64, z, 0.48, 0.12, 0.48).rotation.z = Math.PI / 2;
+        }
+      }
+      return carro;
+    }
+
+    // Nevera de BonIce y carrito de Vive 100 en sus dos líneas de cruce.
+    const carro = carrito(grupoBonice, azul, amarillo, bonice);
+    pieza(carro, caja, blanco, 0, 3.81, 0, 5.1, 0.12, 2.57);
+    pieza(carro, caja, blanco, 0, 4.36, -1.47, 5.45, 1.45, 0.24).rotation.x = -0.72;
+    for (const x of [-2, 2]) {
+      pieza(carro, caja, fresa, x * 0.64, 3.94, -0.15, 0.47, 0.18, 1.75).rotation.y = 0.19;
+      pieza(carro, caja, mango, x * 0.64 + 0.49, 3.94, 0.22, 0.47, 0.18, 1.75).rotation.y = -0.14;
+    }
+
+    function botella(grupo, x, y, z) {
+      pieza(grupo, cilindro, verde, x, y, z, 0.65, 1.36, 0.65);
+      pieza(grupo, cilindro, lima, x, y, z, 0.66, 0.46, 0.66);
+      pieza(grupo, cilindro, fresa, x, y + 0.74, z, 0.33, 0.22, 0.33);
+    }
+
+    const carroVive = carrito(grupoVive, negro, lima, vive);
+    carroVive.scale.y = 0.78;
+    for (const x of [-1.6, -0.8, 0, 0.8, 1.6]) botella(carroVive, x, 4.45, 0.53);
+
+    function persona(grupo, x, torso, pantalon, botas) {
+      const figura = new THREE.Group();
+      figura.position.set(x, 0, -2.15);
+      grupo.add(figura);
+      for (const x of [-0.46, 0.46]) {
+        pieza(figura, esfera, pantalon, x, 1.72, 0, 0.48, 1.55, 0.45);
+        pieza(figura, esfera, botas, x, 0.34, 0.18, 0.48, 0.34, 0.65);
+      }
+      pieza(figura, esfera, torso, 0, 3.83, 0, 1.08, 1.32, 0.66);
+      pieza(figura, esfera, piel, 0, 5.52, 0.13, 0.7, 0.87, 0.57);
+      pieza(figura, esfera, piel, 0, 5.44, 0.66, 0.14, 0.16, 0.17);
+      for (const x of [-0.26, 0.26]) {
+        pieza(figura, esfera, pelo, x, 5.67, 0.66, 0.085, 0.11, 0.06);
+      }
+      return figura;
+    }
+
+    const vendedor = persona(grupoBonice, -1.65, amarillo, azul, negro);
+    pieza(vendedor, esfera, azul, 0, 6.13, 0.04, 0.76, 0.39, 0.71);
+    pieza(vendedor, caja, azul, 0, 6.06, 0.63, 1.32, 0.15, 0.87);
+    pieza(vendedor, plano, bonice, 0, 4.08, 0.66, 1.63, 0.47, 1);
+    for (const lado of [-1, 1]) {
+      pieza(vendedor, esfera, azul, lado * 1.01, 3.65, 0.08, 0.38, 0.96, 0.37).rotation.z = lado * 0.19;
+      pieza(vendedor, esfera, piel, lado * 1.2, 2.87, 0.18, 0.27, 0.36, 0.29);
+    }
+
+    // Promotora adulta de Vive 100 con chaqueta, botas y la botella levantada.
+    const promotora = persona(grupoVive, 0.9, negro, verde, negro);
+    promotora.scale.x = 0.92;
+    pieza(promotora, esfera, pelo, 0, 5.75, -0.12, 0.77, 0.85, 0.7);
+    pieza(promotora, esfera, pelo, -0.54, 4.88, -0.27, 0.33, 1.0, 0.42).rotation.z = -0.2;
+    pieza(promotora, esfera, pelo, 0.55, 4.95, -0.18, 0.27, 0.94, 0.4).rotation.z = 0.13;
+    pieza(promotora, esfera, amarillo, -0.67, 5.28, 0.19, 0.1, 0.19, 0.1);
+    for (const x of [-0.46, 0.46]) {
+      pieza(promotora, esfera, negro, x, 0.68, 0.02, 0.44, 0.68, 0.45);
+    }
+    pieza(promotora, esfera, negro, 0, 2.82, 0, 0.96, 0.63, 0.63);
+    pieza(promotora, plano, vive, 0, 4.12, 0.67, 1.74, 0.51, 1);
+    pieza(promotora, esfera, verde, -1.02, 3.64, 0.15, 0.38, 0.93, 0.39).rotation.z = -0.2;
+    pieza(promotora, esfera, piel, -1.21, 2.93, 0.31, 0.26, 0.36, 0.29);
+    pieza(promotora, esfera, lima, 1.02, 4.43, 0.14, 0.48, 0.56, 0.42);
+    pieza(promotora, esfera, verde, 1.37, 4.86, 0.26, 0.36, 0.94, 0.34).rotation.z = -0.52;
+    pieza(promotora, esfera, piel, 1.72, 5.47, 0.34, 0.32, 0.38, 0.31);
+    botella(promotora, 1.72, 6.04, 0.44);
+    this.modelosCruce = [
+      { ...grupos.get("bonice"), figura: vendedor },
+      { ...grupos.get("vive100"), figura: promotora },
+    ];
+  }
+
+  _poseVendedoresCruce() {
+    for (const { grupo, v, figura } of this.modelosCruce || []) {
+      grupo.position.set(v.x, v.y + 0.07, v.z);
+      grupo.rotation.y = v.angulo;
+      figura.position.y = Math.abs(Math.sin(v.lateral * 2.8)) * 0.15;
+    }
+  }
+
+  _buildCebra(cruce, u) {
+    const textura = this._canvasTexture((ctx, w, h) => {
+      const asfalto = ctx.createLinearGradient(0, 0, 0, h);
+      asfalto.addColorStop(0, "#555d6200");
+      asfalto.addColorStop(0.2, "#555d62");
+      asfalto.addColorStop(0.8, "#555d62");
+      asfalto.addColorStop(1, "#555d6200");
+      ctx.fillStyle = asfalto;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#fcf6e5";
+      for (let x = 14; x < w - 24; x += 38) ctx.fillRect(x, 121, 23, 270);
+      ctx.fillRect(11, 91, w - 22, 11);
+      ctx.fillRect(11, 410, w - 22, 11);
+    }, 512, 512);
+    textura.anisotropy = this.maxAniso;
+
+    const pos = [], uv = [], idx = [];
+    const tramos = 16;
+    for (let i = 0; i <= tramos; i++) {
+      const avance = i / tramos;
+      const paso = u + (avance - 0.5) * 28 / TRACK_LENGTH;
+      const izq = trackPoint(paso, -ROAD_HALF + 0.3);
+      const der = trackPoint(paso, ROAD_HALF - 0.3);
+      pos.push(izq.x, izq.y, izq.z, der.x, der.y, der.z);
+      uv.push(0, avance, 1, avance);
+      if (i < tramos) {
+        const a = i * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    cruce.add(this._mesh(pos, uv, idx,
+      new THREE.MeshBasicMaterial({ map: textura, transparent: true, depthWrite: false }), 0.065));
   }
 
   // ---------------- Retenes de la patria (policías en la carretera) ----------
@@ -445,6 +684,80 @@ class Race {
   _buildStadium(gs) {
     // gradería principal a un lado de la recta de meta (como un estadio)
     this._buildGrandstand(gs, 1);
+    this._buildChaza(0.045);
+  }
+
+  // Chaza de mango con sal y tintos, entre la valla y la gradería.
+  _buildChaza(u) {
+    const chaza = new THREE.Group();
+    chaza.name = "chaza";
+    const mate = (color) => new THREE.MeshLambertMaterial({ color });
+    const madera = mate(0x9a5b2e), negro = mate(0x222a31), mango = mate(0xffa629);
+    const verde = mate(0x2f8f36), blanco = mate(0xfff3d9), rojo = mate(0xd63031);
+    const caja = new THREE.BoxGeometry(1, 1, 1);
+    const esfera = new THREE.SphereGeometry(1, 10, 8);
+    const cilindro = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+    const pieza = (geo, mat, x, y, z, ancho, alto, fondo) => {
+      const malla = new THREE.Mesh(geo, mat);
+      malla.position.set(x, y, z);
+      malla.scale.set(ancho, alto, fondo);
+      chaza.add(malla);
+      return malla;
+    };
+
+    // carrito, ruedas y parasol
+    pieza(caja, madera, 0, 2.2, 0, 7, 1.6, 3.4);
+    for (const x of [-2.4, 2.4]) pieza(cilindro, negro, x, 1, 1.9, 2, 0.5, 2).rotation.x = Math.PI / 2;
+    pieza(cilindro, negro, 0, 5, -1.2, 0.3, 6, 0.3);
+    pieza(new THREE.ConeGeometry(1, 1, 10), rojo, 0, 8.4, -1.2, 5, 1.8, 5);
+    // mangos, sal y termos de tinto
+    for (let i = 0; i < 9; i++) {
+      pieza(esfera, i % 4 ? mango : verde, -2.8 + (i % 5) * 0.8, 3.4 + (i > 4 ? 0.6 : 0), 0.4, 0.45, 0.55, 0.45);
+    }
+    pieza(cilindro, blanco, 1.2, 3.5, 0.8, 0.6, 1, 0.6);
+    for (const x of [2.2, 3]) {
+      pieza(cilindro, rojo, x, 4, -0.2, 0.7, 2, 0.7);
+      pieza(cilindro, negro, x, 5.15, -0.2, 0.5, 0.3, 0.5);
+    }
+    const mapa = this._canvasTexture((g, w, h) => {
+      g.fillStyle = "#fff3d9"; g.fillRect(0, 0, w, h);
+      g.fillStyle = "#b5231f"; g.font = "900 52px sans-serif";
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText("MANGO CON SAL · TINTO", w / 2, h / 2, w - 20);
+    }, 512, 96);
+    pieza(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: mapa }), 0, 2.2, 1.72, 6.6, 1.2, 1);
+
+    const { f, x, y, z } = trackPoint(u, ROAD_HALF + 12);
+    chaza.position.set(x, y, z);
+    // el frente (+Z) mira a la pista
+    chaza.rotation.y = Math.atan2(-f.normal.x, -f.normal.z);
+    this.scene.add(chaza);
+  }
+
+  // Pelotas de playa rebotando sobre el público (solo adorno).
+  _buildBeachBalls(gradas, L, rows, step, depth, baseH) {
+    const mapa = this._canvasTexture((g, w, h) => {
+      ["#e23b3b", "#fff3d9", "#f4c20d", "#fff3d9", "#1d6cc0", "#fff3d9"].forEach((color, i) => {
+        g.fillStyle = color; g.fillRect((i * w) / 6, 0, w / 6 + 1, h);
+      });
+    }, 192, 32);
+    const geo = new THREE.SphereGeometry(1.3, 14, 10);
+    const mat = new THREE.MeshLambertMaterial({ map: mapa });
+    this.beachBalls = Array.from({ length: 5 }, (_, i) => {
+      const fila = 1 + ((i * 2) % (rows - 1));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(-fila * depth, 0, -L / 2 + ((i + 0.5) * L) / 5);
+      gradas.add(mesh);
+      return { mesh, piso: baseH + fila * step + 2.5, t: i * 0.7 };
+    });
+  }
+
+  _updateBeachBalls(dt) {
+    for (const b of this.beachBalls || []) {
+      b.t += dt;
+      b.mesh.position.y = b.piso + Math.abs(Math.sin(b.t * 2.2)) * 4;
+      b.mesh.rotation.x = b.t * 1.5;
+    }
   }
 
   // Textura de público: base de asientos azules con filas y gente dispersa
@@ -531,6 +844,8 @@ class Race {
       col.position.set(1, (backH + 2) / 2, zz); group.add(col);
     }
 
+    this._buildBeachBalls(group, L, rows, step, depth, baseH);
+
     const { f, x, y, z } = trackPoint(mid, offset * side);
     const yaw = Math.atan2(f.tangent.x, f.tangent.z);
     group.position.set(x, y, z);
@@ -611,7 +926,7 @@ class Race {
         lamp.position.set(f.pos.x, f.pos.y + topH - 1.4, f.pos.z);
         lamp.rotation.y = Math.atan2(f.tangent.x, f.tangent.z);
         this.scene.add(lamp);
-        const glow = new THREE.PointLight(0xffe6a8, 1.2, 50, 1.4);
+        const glow = new THREE.PointLight(0xffe6a8, 0.3, 50, 1.4);   // tenue: varias se suman
         glow.position.set(f.pos.x, f.pos.y + topH - 3, f.pos.z);
         this.scene.add(glow);
       }
@@ -839,24 +1154,40 @@ class Race {
     this.scene.add(plane);
   }
 
+  // Muestras del trazado (x, y, z) para buscar el punto de pista más cercano.
+  _samples() {
+    if (!this._trackSamples) {
+      this._trackSamples = Array.from({ length: 260 }, (_, i) => TRACK.curve.getPointAt(i / 260));
+    }
+    return this._trackSamples;
+  }
+
   // ¿el punto (x,z) está sobre/cerca de CUALQUIER parte de la pista? Se usa para
   // no plantar árboles/flores encima del asfalto en circuitos serpenteantes
   // (el Mundo 3 se cruza consigo mismo y causaba distorsión en el piso).
   _nearTrack(x, z, margin) {
-    if (!this._trackSamples) {
-      this._trackSamples = [];
-      const N = 260;
-      for (let i = 0; i < N; i++) {
-        const p = TRACK.curve.getPointAt(i / N);
-        this._trackSamples.push({ x: p.x, z: p.z });
-      }
+    return this._samples().some((p) => Math.hypot(p.x - x, p.z - z) < margin);
+  }
+
+  // Largo horizontal de la ladera (45°) que baja de la pista al césped.
+  _bankRun(trackY) {
+    return Math.max(0.01, trackY - 0.3 - this.groundY);
+  }
+
+  // Altura del suelo a 'dist' del eje de la pista, cuya altura ahí es trackY.
+  _groundAt(trackY, dist) {
+    const drop = Math.max(0, dist - ROAD_HALF - SHELF);
+    return Math.max(this.groundY, trackY - 0.3 - drop);
+  }
+
+  // Altura del suelo en cualquier punto (x,z) del mundo.
+  _terrainY(x, z) {
+    let best = Infinity, trackY = 0;
+    for (const p of this._samples()) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < best) { best = d; trackY = p.y; }
     }
-    const m2 = margin * margin;
-    for (const p of this._trackSamples) {
-      const dx = p.x - x, dz = p.z - z;
-      if (dx * dx + dz * dz < m2) return true;
-    }
-    return false;
+    return this._groundAt(trackY, best);
   }
 
   _buildTrees() {
@@ -895,7 +1226,7 @@ class Race {
         g.add(leaf);
         y += 1.4 - k * 0.2;
       });
-      g.position.set(x, 0, z);
+      g.position.set(x, this._terrainY(x, z), z);
       const s = 0.85 + Math.random() * 0.7;
       g.scale.set(s, s, s);
       this.scene.add(g);
@@ -905,7 +1236,7 @@ class Race {
         const bx = x + (Math.random() - 0.5) * 6, bz = z + (Math.random() - 0.5) * 6;
         if (!this._nearTrack(bx, bz, ROAD_HALF + 3)) {
           const bush = new THREE.Mesh(bushGeo, bushMat);
-          bush.position.set(bx, 0.8, bz);
+          bush.position.set(bx, this._terrainY(bx, bz) + 0.8, bz);
           bush.scale.setScalar(0.7 + Math.random() * 0.6);
           this.scene.add(bush);
         }
@@ -917,10 +1248,7 @@ class Race {
     const night = !!this.world.theme.night;
     if (night) { this._buildNightScenery(); return; }
     // Panorama de montañas verdes alrededor (cilindro con textura pintada)
-    this._addPanorama(
-      [[0, "#9fd8ff"], [1, "#cfeeff"]],
-      [["#6fae5a", 0.55], ["#5c9e4a", 0.68], ["#4a8a3b", 0.82]]
-    );
+    this._addPanorama([["#6fae5a", 0.55], ["#5c9e4a", 0.68], ["#4a8a3b", 0.82]]);
 
     // Nubes (sprites blancos en el cielo)
     const cloudTex = this._canvasTexture((g, w, h) => {
@@ -960,25 +1288,24 @@ class Race {
       const { x: fx, z: fz } = trackPoint(u, dist * side);
       if (this._nearTrack(fx, fz, ROAD_HALF + 2)) continue;   // no sobre el asfalto
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flowerTex, transparent: true, depthWrite: false }));
-      s.position.set(fx, 0.8, fz);
+      s.position.set(fx, this._terrainY(fx, fz) + 0.8, fz);
       s.scale.setScalar(1.3);
       this.scene.add(s);
     }
   }
 
-  // Cilindro de fondo: cielo en degradado + capas de montañas [color, altura].
+  // Cilindro de fondo con capas de montañas [color, altura]. El cielo queda
+  // transparente para que se vea el de la escena, sin borde entre ambos.
   // extra(g, w, h) pinta encima lo propio de cada escenario.
-  _addPanorama(skyStops, layers, extra) {
+  _addPanorama(layers, extra) {
     const tex = this._canvasTexture((g, w, h) => {
-      const sky = g.createLinearGradient(0, 0, 0, h);
-      for (const [at, color] of skyStops) sky.addColorStop(at, color);
-      g.fillStyle = sky; g.fillRect(0, 0, w, h);
+      const N = 11, step = w / N;   // N montañas enteras: el final empalma con el inicio
       for (const [color, base] of layers) {
         g.fillStyle = color;
         g.beginPath(); g.moveTo(0, h); g.lineTo(0, h * base);
-        for (let x = 0; x < w; x += 90) {
+        for (let i = 0; i < N; i++) {
           const peak = h * base - (40 + Math.random() * 90);
-          g.quadraticCurveTo(x + 40, peak, x + 90, h * base);
+          g.quadraticCurveTo((i + 0.45) * step, peak, (i + 1) * step, h * base);
         }
         g.lineTo(w, h); g.closePath(); g.fill();
       }
@@ -988,9 +1315,12 @@ class Race {
     tex.repeat.set(4, 1);
     const pano = new THREE.Mesh(
       new THREE.CylinderGeometry(620, 620, 220, 48, 1, true),
-      new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false })
+      new THREE.MeshBasicMaterial({
+        map: tex, side: THREE.BackSide, fog: false, transparent: true, depthWrite: false,
+      })
     );
     pano.position.y = 60;
+    pano.renderOrder = -1;   // detrás de nubes y demás sprites transparentes
     this.scene.add(pano);
   }
 
@@ -998,7 +1328,6 @@ class Race {
   _buildNightScenery() {
     // Panorama: montañas oscuras en silueta con lucecitas del pueblo en la falda.
     this._addPanorama(
-      [[0, "#05070f"], [0.6, "#0b1430"], [1, "#241836"]],   // abajo: resplandor morado
       [["#0c1526", 0.58], ["#0a1120", 0.70], ["#070c18", 0.84]],
       (g, w, h) => {
         // lucecitas del pueblo salpicadas en la falda de la montaña
@@ -1138,7 +1467,7 @@ class Race {
     );
     const roofMat = new THREE.MeshLambertMaterial({ color: 0x5a3326 });
     const winMat = new THREE.MeshBasicMaterial({ color: 0xffe6a0 });   // ventanas encendidas
-    const spots = [[-80, -60], [80, -60], [-80, 70], [95, 75], [0, -150], [-150, 20]];
+    const spots = [[-80, -60], [80, -60], [-80, 70], [70, 50], [0, -150], [-150, 20]];
     for (let i = 0; i < spots.length; i++) {
       const [x, z] = spots[i];
       if (this._nearTrack(x, z, ROAD_HALF + 10)) continue;
@@ -1165,7 +1494,7 @@ class Race {
         bulb.position.set(-w / 2 + t * w, h + 0.4 + Math.sin(t * Math.PI) * 0.6, d / 2 + 0.3);
         grp.add(bulb);
       }
-      grp.position.set(x, this._nearestTrackY(x, z) - 1, z);
+      grp.position.set(x, this._terrainY(x, z) - 0.5, z);
       this.scene.add(grp);
     }
 
@@ -1296,23 +1625,9 @@ class Race {
     const lamp = new THREE.PointLight(0xffcf8a, 1.4, 140, 2);
     lamp.position.set(0, 16, ND / 2 + 14); g.add(lamp);
 
-    g.position.set(x, this._nearestTrackY(x, z) - 2, z);
+    g.position.set(x, this._terrainY(x, z) - 0.5, z);
     g.rotation.y = Math.atan2(-x, -z);      // la fachada mira hacia el centro/pista
     this.scene.add(g);
-  }
-
-  // Altura (y) de la carretera más cercana a (x,z). En los mundos con lomas la
-  // pista flota sobre el césped, así que los adornos de borde se apoyan a ESA
-  // altura para no quedar enterrados (antes solo asomaba el sombrero).
-  _nearestTrackY(x, z) {
-    let best = Infinity, by = 0;
-    const N = 240;
-    for (let i = 0; i < N; i++) {
-      const p = TRACK.curve.getPointAt(i / N);
-      const dx = p.x - x, dz = p.z - z, d = dx * dx + dz * dz;
-      if (d < best) { best = d; by = p.y; }
-    }
-    return by;
   }
 
   // ---------------- Muñecos de AÑO VIEJO sentados (Mundo 4) ----------------
@@ -1422,6 +1737,36 @@ class Race {
       woodTexture: this._woodTexture(),
       anisotropy: this.maxAniso,
     });
+  }
+
+  // El kart del récord, translúcido. No está en la simulación: no choca.
+  _buildGhost() {
+    const record = this.timeTrial?.record;
+    if (!record) return;
+    this.ghost = this._makeBalineraKart(CHARACTERS.find((c) => c.id === record.character));
+    this.ghost.group.traverse((o) => {
+      if (!o.material) return;
+      // copia: varios materiales los comparte el kart del jugador
+      const see = (m) => {
+        const copy = m.clone();
+        copy.color = m.color;   // el tono de piel llega cuando carga la cara
+        return Object.assign(copy, { transparent: true, opacity: 0.4, depthWrite: false });
+      };
+      o.material = Array.isArray(o.material) ? o.material.map(see) : see(o.material);
+    });
+    this.ghost.group.visible = false;
+    this.scene.add(this.ghost.group);
+  }
+
+  _poseGhost() {
+    if (!this.ghost) return;
+    const { group } = this.ghost;
+    group.visible = this.sim.racing;
+    if (!group.visible) return;
+    const { x, y, z, yaw, roll } = ghostPose(this.timeTrial.record, this.sim.raceTime);
+    group.position.set(x, y, z);
+    group.rotation.y = yaw;
+    group.rotation.z = roll;
   }
 
   // ---------------- Texturas ----------------
@@ -1674,14 +2019,17 @@ class Race {
     const total = FIELD_SIZE; // 8 marcos de posición (tantos como corredores en pista)
     for (const P of this.viewers) {
       const view = document.createElement("div");
-      view.className = "hud-view p" + (P.index + 1);
+      view.className = "hud-view p" + (P.index + 1) + (this.timeTrial ? " solo" : "");
       view.innerHTML =
         '<div class="hud-positions"></div>' +
         `<div class="hud-lap">LAP 1/${this.sim.totalLaps}</div>` +
         '<div class="hud-time">0\'00"00</div>' +
+        (this.timeTrial ? `<div class="hud-record">${this.timeTrial.record
+          ? "RÉCORD " + formatTime(this.timeTrial.record.time) : "SIN RÉCORD"}</div>` : "") +
         '<div class="hud-place">1<span>st</span></div>' +
         '<canvas class="hud-minimap" width="180" height="180"></canvas>' +
         '<div class="race-message"></div>' +
+        '<div class="hud-reten-aviso">🚨 ¡RETÉN ADELANTE! 🚨</div>' +
         '<div class="hud-item empty"><img class="hud-item-img" alt="" /><span class="hud-item-name"></span></div>' +
         '<div class="hud-reten"><img class="hud-reten-img" src="assets/characters/reten_policia.png" alt="" /><div class="hud-reten-label">RETÉN DE LA PATRIA</div></div>' +
         (this.viewers.length > 1 ? `<div class="hud-ptag">P${P.index + 1}</div>` : "");
@@ -1705,7 +2053,8 @@ class Race {
         posSlots, shownLap: null, shownPlace: null,
         minimap: view.querySelector(".hud-minimap"),
         message: view.querySelector(".race-message"),
-        reten: view.querySelector(".hud-reten"), retenShown: false,
+        reten: view.querySelector(".hud-reten"), retenShown: false, retenHeard: false,
+        retenAviso: view.querySelector(".hud-reten-aviso"),
         item: {
           box: view.querySelector(".hud-item"),
           img: view.querySelector(".hud-item-img"),
@@ -1732,8 +2081,10 @@ class Race {
   }
 
   // ---------------- Retén de la patria ----------------
-  // Mientras P esté retenido enseña a la policía; al caer, suena su voz.
+  // Avisa del que viene. Mientras P esté retenido enseña a la policía; la voz solo
+  // suena la primera vez, porque los demás retenes duran menos que ella.
   _drawReten(P) {
+    P.hud.retenAviso.classList.toggle("show", this.sim.racing && this.sim.retenAhead(P));
     const on = !!P.reten && !this.resultsShown;
     if (P.hud.retenShown === on) return;
     P.hud.retenShown = on;
@@ -1741,7 +2092,8 @@ class Race {
     this._setMessage(on ? "¡RETÉN DE LA PATRIA!" : "", P);
     // El audio es corto y termina solo: no se corta al salir, para no silenciar al
     // otro jugador si él sigue retenido.
-    if (on) Sound.play("reten");
+    if (on) Sound.play(P.hud.retenHeard ? "bump" : "reten");
+    if (on) P.hud.retenHeard = true;
   }
 
   // Cámara durante el retén: zoom lento hacia el personaje, de frente.
@@ -1795,7 +2147,7 @@ class Race {
   }
 
   _clearOverlays() {
-    document.getElementById("race-results").classList.remove("show");
+    document.getElementById("race-results").classList.remove("show", "trial");
     document.getElementById("ink-overlay").classList.remove("show");
     document.getElementById("flash-overlay").classList.remove("flash");
   }
@@ -1891,11 +2243,14 @@ class Race {
     }
 
     const events = sim.takeEvents();
-    this._poseKarts();
+    this._poseKarts(dt);
+    this._poseGhost();
+    this._poseVendedoresCruce();
     this._drawBoxes(dt);
     this._drawThings();
     this._drawStartLights();
     this._updateFireworks(dt);
+    this._updateBeachBalls(dt);
     this.effects.emit(events);
 
     if (sim.racing) {
@@ -1911,14 +2266,14 @@ class Race {
     this._maybeShowResults(events);
   }
 
-  _poseKarts() {
+  _poseKarts(dt = 0) {
     for (const { kart, pose, speed, wheelSteer } of this.racers) {
       kart.group.position.set(pose.x, pose.y, pose.z);
       kart.group.rotation.y = pose.yaw;
       kart.group.rotation.z = pose.roll;
       kart.group.scale.setScalar(pose.scale);
       kart.wheels.forEach((w, i) => {
-        w.rotation.x += speed * 0.03;
+        w.rotation.x += speed * WHEEL_SPIN * dt;
         if (i < 2) w.rotation.y = wheelSteer;   // ruedas delanteras giran
       });
     }
@@ -1943,12 +2298,12 @@ class Race {
   _aimCamera(P, shot, dt) {
     // El invitado no sabe en qué toma va la intro: la ve desde atrás. Y sin temblor,
     // que sobre un kart predicho se nota demasiado.
-    if (this.replica) { this._chase(P, 0.2, 0); return; }
+    if (this.replica) { this._chase(P, CAM_FOLLOW_NET, dt, 0); return; }
     if (shot.phase === "introFront") this._introFrontCam(P, shot.t);
     else if (shot.phase === "introBack") this._introBackCam(P, shot.t);
     else if (P.finished) { P.finishTime += dt; this._updateFinishCamera(P); }
     else if (P.reten) this._updateRetenCamera(P);
-    else this._chase(P, 0.14, P.shake);
+    else this._chase(P, CAM_FOLLOW, dt, P.shake);
     if (shot.phase === "lights" && P === this.viewers[0]) this._billboardLights();
   }
 
@@ -1981,6 +2336,7 @@ class Race {
   _showResults(order) {
     this.resultsShown = true;
     Sound.stop("reten");       // por si alguien terminó dentro de un retén
+    if (this.timeTrial) { this._showTrialResult(); return; }
     const placeOf = (P) => order.indexOf(P.character.id) + 1;
 
     const listEl = document.getElementById("results-list");
@@ -1996,12 +2352,27 @@ class Race {
     document.getElementById("results-place").textContent = this.viewers.length > 1
       ? this.viewers.map((P) => `P${P.index + 1}: ${placeOf(P)}º`).join("   ")
       : `${placeOf(this.viewers[0])}º LUGAR`;
+    document.getElementById("results-frase").textContent =
+      `${CHARACTERS.find((c) => c.id === order[0]).name}: «${fraseVictoria(order)}»`;
     const panel = document.getElementById("race-results");
     panel.querySelector(".results-hint").textContent = !this.net ? "ENTER / ESC para volver"
       : this.net.role === "host" ? "A / ENTER: clasificación" : "Esperando al anfitrión…";
     panel.classList.add("show");
 
     if (this.onFinish) this.onFinish(order);
+  }
+
+  // Contrarreloj: tu tiempo frente al récord, sin tabla de puestos.
+  _showTrialResult() {
+    const run = this.sim.run();
+    const { record, onRun } = this.timeTrial;
+    const diff = !record ? "¡PRIMER RÉCORD!"
+      : run.time < record.time ? "¡RÉCORD NUEVO!"
+      : `+${(run.time - record.time).toFixed(2)} s DEL RÉCORD`;
+    document.getElementById("results-place").textContent = formatTime(run.time);
+    document.getElementById("results-frase").textContent = diff;
+    document.getElementById("race-results").classList.add("show", "trial");
+    onRun(run);
   }
 
   // ---------------- Cámaras ----------------
@@ -2049,10 +2420,12 @@ class Race {
     };
   }
 
-  _chase(P, lerp, shake) {
+  // rate: rapidez del seguimiento (misma fórmula que THREE.MathUtils.damp).
+  _chase(P, rate, dt, shake) {
+    const k = 1 - Math.exp(-rate * dt);
     const { pos, look } = this._chaseTarget(P);
-    P.camPos.lerp(pos, lerp);
-    P.camLook.lerp(look, lerp);
+    P.camPos.lerp(pos, k);
+    P.camLook.lerp(look, k);
     P.camera.position.copy(P.camPos);
     if (shake > 0) {
       P.camera.position.x += (Math.random() - 0.5) * shake * 1.6;
@@ -2062,11 +2435,7 @@ class Race {
   }
 
   _updateHUD() {
-    const t = this.sim.raceTime;
-    const m = Math.floor(t / 60);
-    const s = Math.floor(t % 60);
-    const cs = Math.floor((t * 100) % 100);
-    const timeStr = `${m}'${String(s).padStart(2, "0")}"${String(cs).padStart(2, "0")}`;
+    const timeStr = formatTime(this.sim.raceTime);
 
     const ranking = this.sim.standings();
 

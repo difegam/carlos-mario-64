@@ -262,12 +262,15 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
 /* ---------- MODE SELECT ---------- */
 .mode-grid {
   display: flex;
-  gap: 60px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: min(40px, 3vw);
   margin-top: 20px;
 }
 .mode-box {
-  width: 220px;
-  height: 220px;
+  width: min(220px, 21vw);
+  height: min(220px, 21vw);
+  padding: 8px;
   background: #111;
   border: 5px solid #666;
   display: flex;
@@ -289,14 +292,15 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   color: #ffe600;
 }
 .mode-label {
-  font-size: 1.3vw;
+  font-size: clamp(12px, 1.3vw, 20px);
   font-weight: bold;
-  letter-spacing: 2px;
+  letter-spacing: 1px;
+  text-align: center;
 }
 .mode-soon {
   position: absolute;
   bottom: 10px;
-  font-size: 0.7vw;
+  font-size: clamp(9px, 0.7vw, 13px);
   color: #ff6b6b;
   letter-spacing: 1px;
 }
@@ -598,6 +602,15 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   color: transparent;
   filter: drop-shadow(2px 2px 0 #000);
 }
+.hud-view .hud-record {
+  position: absolute;
+  top: calc(18px + max(20px, 3vw));
+  right: 70px;
+  font-size: max(12px, 1.3vw);
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 2px 2px 0 #000;
+}
 .hud-view .hud-place {
   position: absolute;
   bottom: 18px;
@@ -683,6 +696,24 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   animation: reten-pop 0.5s cubic-bezier(.2,1.4,.4,1);
 }
 #hud-root.split .hud-view .hud-reten-label { font-size: 2vw; }
+.hud-view .hud-reten-aviso {
+  position: absolute;
+  top: 24%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  padding: 4px 16px;
+  font-size: clamp(14px, 2.2vw, 30px);
+  font-weight: 900;
+  white-space: nowrap;
+  color: #111;
+  background: #f2c200;
+  border: 3px solid #111;
+  border-radius: 8px;
+  pointer-events: none;
+  z-index: 6;
+}
+.hud-view .hud-reten-aviso.show { display: block; }
 @keyframes reten-pop {
   0% { transform: scale(0.4); opacity: 0; }
   100% { transform: scale(1); opacity: 1; }
@@ -842,7 +873,39 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   width: 2.4vw; height: 2.4vw; min-width: 30px; min-height: 30px;
   object-fit: cover; border: 2px solid #7a5cff; border-radius: 4px; background: #000;
 }
+.results-frase {
+  font-size: max(13px, 1.4vw);
+  padding: 0 12px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 2px 2px 0 #000;
+  margin-bottom: 6px;
+  text-align: center;
+}
 .results-hint { margin-top: 10px; font-size: 0.9vw; color: #cfe; opacity: 0.85; }
+/* contrarreloj: elegir pista */
+.track-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; width: 96%; }
+.track-box { width: 22vw; max-width: 300px; border: 4px solid #666; background: #111; text-align: center; cursor: pointer; }
+.track-box.selected { border-color: #3ea7ff; box-shadow: 0 0 20px #3ea7ff; }
+.track-box canvas { display: block; width: 100%; height: auto; }
+.track-name, .track-record { font-size: max(11px, 1vw); font-weight: 800; padding: 3px 4px; }
+.track-record { color: #ffe600; }
+@media (orientation: portrait) { .track-box { width: 44vw; } }
+
+/* contrarreloj: sin tabla de puestos y con botones para repetir o salir */
+.results-actions { display: none; gap: 14px; flex-wrap: wrap; justify-content: center; }
+#race-results.trial .results-actions { display: flex; }
+#race-results.trial .results-list, #race-results.trial .results-hint { display: none; }
+/* sin cajas tampoco hay casilla de poder */
+.hud-view.solo .hud-positions, .hud-view.solo .hud-place, .hud-view.solo .hud-item { display: none; }
+/* celular acostado: que quepan título, frase y los 8 puestos */
+@media (orientation: landscape) and (max-height: 520px) {
+  .results-place { font-size: 3.4vw; margin-bottom: 0; }
+  .results-frase { margin-bottom: 2px; }
+  .results-list { gap: 0; padding: 2px 16px; }
+  .results-row img { width: 6.5vh; height: 6.5vh; }
+  .results-hint { margin-top: 4px; }
+}
 
 /* ---------- GRAN PREMIO: intro de mundo, clasificación y campeón ---------- */
 .world-progress {
@@ -1063,6 +1126,8 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   /* MODE SELECT: las dos cajas en columna para que quepan en vertical */
   .mode-grid { flex-wrap: wrap; justify-content: center; gap: 18px; }
   .mode-box { width: 40vw; height: 40vw; max-width: 200px; max-height: 200px; }
+  .mode-box { gap: 6px; }
+  .mode-soon { position: static; text-align: center; }
   .mode-icon { font-size: 36px; }
 
   /* CHARACTER SELECT: rejilla más ancha y legible */

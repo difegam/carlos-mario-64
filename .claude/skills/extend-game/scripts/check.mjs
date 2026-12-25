@@ -37,11 +37,13 @@ for (const [, cols, rows] of read("style.css").matchAll(/--cols:\s*(\d+);\s*--ro
 }
 
 // ---------- Poderes ----------
-const EFFECTS = ["boost", "star", "trap", "ink", "lightning", "shot"];
+const EFFECTS = ["boost", "star", "trap", "ink", "lightning", "retencion", "shot"];
 for (const id of dupes(POWERS.map((p) => p.id))) errors.push(`poder repetido: ${id}`);
 for (const p of POWERS) {
   need(exists(`assets/ui/powers/${p.id}.png`), `poder ${p.id}: falta assets/ui/powers/${p.id}.png`);
   need(EFFECTS.some((e) => p[e]), `poder ${p.id}: sin efecto (${EFFECTS.join(", ")})`);
+  need(p.odds?.length === 2 && p.odds.every((n) => n >= 0) && p.odds.some((n) => n > 0),
+    `poder ${p.id}: falta odds [primero, último]`);
   need(Number.isInteger(p.rivalOdds), `poder ${p.id}: falta rivalOdds (0 = los rivales no lo reciben)`);
   if (p.shot) need(exists(`assets/ui/powers/${p.shot.icon}.png`), `poder ${p.id}: falta el icono de shot (${p.shot.icon}.png)`);
 }
