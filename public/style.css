@@ -264,12 +264,12 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 40px;
+  gap: min(40px, 3vw);
   margin-top: 20px;
 }
 .mode-box {
-  width: 220px;
-  height: 220px;
+  width: min(220px, 21vw);
+  height: min(220px, 21vw);
   background: #111;
   border: 5px solid #666;
   display: flex;
@@ -894,7 +894,8 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
 .results-actions { display: none; gap: 14px; flex-wrap: wrap; justify-content: center; }
 #race-results.trial .results-actions { display: flex; }
 #race-results.trial .results-list, #race-results.trial .results-hint { display: none; }
-.hud-view.solo .hud-positions, .hud-view.solo .hud-place { display: none; }
+/* sin cajas tampoco hay casilla de poder */
+.hud-view.solo .hud-positions, .hud-view.solo .hud-place, .hud-view.solo .hud-item { display: none; }
 /* celular acostado: que quepan título, frase y los 8 puestos */
 @media (orientation: landscape) and (max-height: 520px) {
   .results-place { font-size: 3.4vw; margin-bottom: 0; }
