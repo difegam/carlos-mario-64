@@ -29,6 +29,10 @@ const INTRO_FRONT = 2.0;
 const INTRO_BACK = 1.6;
 const LIGHT_STEP = 1.0;
 
+// Un retén corta la carrera: el primero de cada jugador deja oír al policía; los
+// demás son un frenazo. Se avisa RETEN_WARN unidades antes (~1,6 s a tope).
+const RETEN_FIRST = 3.2, RETEN_AGAIN = 1.0;   // segundos
+const RETEN_WARN = 140;
 const RETEN_SPOTS = [
   { u: 0.22, lateral: 0 },
   { u: 0.40, lateral: -9 },
@@ -194,7 +198,7 @@ class RaceSim {
         u, lastU: u, lateral: place % 2 === 0 ? -5.5 : 5.5, laps: 0, progress: 0,
         speed: 0, heading: 0, steerYaw: 0, wheelSteer: 0, air: null,
         heldPower: null, boost: 0, star: 0, slow: 0, shrink: 0, spin: 0, spinAngle: 0,
-        shake: 0, reten: null, retenCd: 0, useHeld: false,
+        shake: 0, reten: null, retenCd: 0, retenCount: 0, useHeld: false,
         finished: false, finishOrder: 0, pos: null, xz: null, pose: null,
       };
     };
@@ -449,10 +453,20 @@ class RaceSim {
     for (const P of this.players) {
       if (P.reten || P.finished || P.retenCd > 0) continue;
       if (!this.retenes.some((g) => near(g, P.xz, 20))) continue;   // radio ~4.5
-      P.reten = { t: 0, dur: 3.2 };
+      P.reten = { t: 0, dur: P.retenCount++ ? RETEN_AGAIN : RETEN_FIRST };
       P.speed = 0;
       P.boost = 0; P.star = 0;
     }
+  }
+
+  // ¿Va P derecho hacia un retén cercano? Si cambia de carril, deja de avisar.
+  retenAhead(P) {
+    if (P.reten || P.finished) return false;
+    return this.retenes.some((g) => {
+      const ahead = (((g.u - P.u) % 1 + 1) % 1) * this.track.length;
+      if (ahead < P.retenCd * MAX_SPEED) return false;   // aún no puede pillarlo
+      return ahead < RETEN_WARN && Math.abs(g.lateral - P.lateral) < 5.5;
+    });
   }
 
   // ---------------- Poderes ----------------

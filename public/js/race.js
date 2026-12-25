@@ -1682,6 +1682,7 @@ class Race {
         '<div class="hud-place">1<span>st</span></div>' +
         '<canvas class="hud-minimap" width="180" height="180"></canvas>' +
         '<div class="race-message"></div>' +
+        '<div class="hud-reten-aviso">🚨 ¡RETÉN ADELANTE! 🚨</div>' +
         '<div class="hud-item empty"><img class="hud-item-img" alt="" /><span class="hud-item-name"></span></div>' +
         '<div class="hud-reten"><img class="hud-reten-img" src="assets/characters/reten_policia.png" alt="" /><div class="hud-reten-label">RETÉN DE LA PATRIA</div></div>' +
         (this.viewers.length > 1 ? `<div class="hud-ptag">P${P.index + 1}</div>` : "");
@@ -1705,7 +1706,8 @@ class Race {
         posSlots, shownLap: null, shownPlace: null,
         minimap: view.querySelector(".hud-minimap"),
         message: view.querySelector(".race-message"),
-        reten: view.querySelector(".hud-reten"), retenShown: false,
+        reten: view.querySelector(".hud-reten"), retenShown: false, retenHeard: false,
+        retenAviso: view.querySelector(".hud-reten-aviso"),
         item: {
           box: view.querySelector(".hud-item"),
           img: view.querySelector(".hud-item-img"),
@@ -1732,8 +1734,10 @@ class Race {
   }
 
   // ---------------- Retén de la patria ----------------
-  // Mientras P esté retenido enseña a la policía; al caer, suena su voz.
+  // Avisa del que viene. Mientras P esté retenido enseña a la policía; la voz solo
+  // suena la primera vez, porque los demás retenes duran menos que ella.
   _drawReten(P) {
+    P.hud.retenAviso.classList.toggle("show", this.sim.racing && this.sim.retenAhead(P));
     const on = !!P.reten && !this.resultsShown;
     if (P.hud.retenShown === on) return;
     P.hud.retenShown = on;
@@ -1741,7 +1745,8 @@ class Race {
     this._setMessage(on ? "¡RETÉN DE LA PATRIA!" : "", P);
     // El audio es corto y termina solo: no se corta al salir, para no silenciar al
     // otro jugador si él sigue retenido.
-    if (on) Sound.play("reten");
+    if (on) Sound.play(P.hud.retenHeard ? "bump" : "reten");
+    if (on) P.hud.retenHeard = true;
   }
 
   // Cámara durante el retén: zoom lento hacia el personaje, de frente.

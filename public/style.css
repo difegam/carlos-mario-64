@@ -683,6 +683,24 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   animation: reten-pop 0.5s cubic-bezier(.2,1.4,.4,1);
 }
 #hud-root.split .hud-view .hud-reten-label { font-size: 2vw; }
+.hud-view .hud-reten-aviso {
+  position: absolute;
+  top: 24%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  padding: 4px 16px;
+  font-size: clamp(14px, 2.2vw, 30px);
+  font-weight: 900;
+  white-space: nowrap;
+  color: #111;
+  background: #f2c200;
+  border: 3px solid #111;
+  border-radius: 8px;
+  pointer-events: none;
+  z-index: 6;
+}
+.hud-view .hud-reten-aviso.show { display: block; }
 @keyframes reten-pop {
   0% { transform: scale(0.4); opacity: 0; }
   100% { transform: scale(1); opacity: 1; }

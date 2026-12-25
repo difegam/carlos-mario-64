@@ -97,6 +97,44 @@ test("el retén congela, no te vuelve a pillar enseguida y no retiene a rivales"
   assert.equal(P.reten, null);
 });
 
+test("solo el primer retén de cada jugador es largo", () => {
+  const sim = race({ players: ["betty", "gallo"] });
+  const [a, b] = sim.players;
+  const caer = (P) => {
+    put(sim, P, 0.22); P.retenCd = 0;
+    sim._stepRetenes();
+    const { dur } = P.reten;
+    P.reten = null;
+    return dur;
+  };
+  put(sim, b, 0.5);
+  assert.deepEqual([caer(a), caer(a), caer(a)], [3.2, 1, 1]);
+  assert.equal(caer(b), 3.2);
+});
+
+test("avisa del retén solo a quien va derecho hacia él", () => {
+  const sim = race();
+  const P = sim.players[0];
+  const antes = (spot, metros) => spot.u - metros / sim.track.length;
+  const [centro, izquierda] = sim.retenes;
+  put(sim, P, antes(centro, 100));
+  assert.equal(sim.retenAhead(P), true);
+  put(sim, P, antes(centro, 100), 9);            // ya va por otro carril
+  assert.equal(sim.retenAhead(P), false);
+  put(sim, P, antes(izquierda, 100), izquierda.lateral);
+  assert.equal(sim.retenAhead(P), true);
+  put(sim, P, antes(centro, 300));               // todavía lejos
+  assert.equal(sim.retenAhead(P), false);
+  put(sim, P, antes(centro, -20));               // ya lo pasó
+  assert.equal(sim.retenAhead(P), false);
+  put(sim, P, antes(centro, 100));
+  P.retenCd = 4;                                 // recién soltado: ese no lo pilla
+  assert.equal(sim.retenAhead(P), false);
+  P.retenCd = 0;
+  P.finished = true;
+  assert.equal(sim.retenAhead(P), false);
+});
+
 test("nadie atraviesa la valla", () => {
   const sim = race();
   const P = sim.players[0];
