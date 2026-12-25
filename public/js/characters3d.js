@@ -11,7 +11,7 @@ const Characters3D = (() => {
     betty: {
       face: [162, 61, 168, 58], hair: "#17110f", style: "long", wavy: true, bangs: true,
       hairline: [38, -12, -38], outfit: { base: "#a8382c", inner: "#d69a2d", lapels: true },
-      earrings: "#e8b93a", glasses: true, hairLength: 1.04,
+      earrings: "#e8b93a", hairLength: 1.04,
     },
     diomedes: {
       face: [167, 26, 153, 55], hair: "#15100d", style: "mullet",
@@ -28,7 +28,7 @@ const Characters3D = (() => {
     },
     jmario: {
       face: [170, 24, 164, 58], hair: "#6b5d52", style: "bald",
-      hairline: [90, 8, -28], outfit: { base: "#17171a", shortSleeves: true }, glasses: true,
+      hairline: [90, 8, -28], outfit: { base: "#17171a", shortSleeves: true },
     },
     elnuevorey: {
       face: [185, 46, 150, 50], hair: "#3a2416", style: "short", child: true,
@@ -38,7 +38,7 @@ const Characters3D = (() => {
     westcol: {
       face: [170, 50, 172, 50], hair: "#121011", style: "short", bangs: true,
       hairline: [34, 6, -22], volume: 0.09, outfit: { base: "#26344d", lapels: true, inner: "#1d5560" },
-      earrings: "#cfd3d8", glasses: true,
+      earrings: "#cfd3d8",
     },
     octaviomesa: {
       face: [161, 66, 158, 46], hair: "#2e2521", style: "short", hat: "sombrero",
@@ -47,12 +47,11 @@ const Characters3D = (() => {
     presi: {
       face: [174, 24, 155, 53], hair: "#3d3a3a", style: "short",
       hairline: [45, 0, -32], volume: 0.11, sweep: -0.4,
-      outfit: { base: "#f3f1ea", lapels: true, inner: "#dedbd2" }, glasses: true,
+      outfit: { base: "#f3f1ea", lapels: true, inner: "#dedbd2" },
     },
     uribito: {
       face: [175, 32, 180, 56], hair: "#cfccc8", style: "short",
       hairline: [46, 6, -26], volume: 0.1, sweep: 0.55, outfit: { base: "#25272e", lapels: true, inner: "#e8c9d2" },
-      glasses: true,
     },
     gallo: {
       face: [176, 32, 158, 48], hair: "#2a1a13", style: "long",
@@ -94,11 +93,11 @@ const Characters3D = (() => {
   };
   // Centros y radios de los lentes en píxeles de photo3d.
   const FRAMES = {
-    betty:    [128, 191, 103, 26, 22, "#9d7347", 0.95],
-    jmario:   [139, 188,  95, 21, 14, "#77756e", 0.70],
-    westcol:  [134, 190, 100, 25, 18, "#898077", 0.75],
-    presi:    [131, 183,  98, 23, 16, "#696765", 0.70],
-    uribito:  [141, 195, 101, 24, 17, "#888785", 0.70],
+    betty:    [128, 191,  92, 26, 20, "#9d7347", 0.95],
+    jmario:   [137, 186,  91, 21, 13, "#77756e", 0.70],
+    westcol:  [134, 190,  95, 25, 16, "#898077", 0.75],
+    presi:    [127, 179,  93, 23, 15, "#696765", 0.70],
+    uribito:  [138, 192,  97, 24, 16, "#888785", 0.70],
   };
 
   // ---------------- Utilidades ----------------
@@ -278,7 +277,7 @@ const Characters3D = (() => {
       return p;
     };
     const material = mat(color);
-    const rims = [left, right].map((cx) => {
+    [left, right].forEach((cx) => {
       const pts = [];
       const signed = (n) => Math.sign(n) * Math.abs(n) ** round;
       for (let i = 0; i < 32; i++) {
@@ -286,11 +285,17 @@ const Characters3D = (() => {
         pts.push(point(cx + rx * signed(Math.cos(a)), cy + fy * signed(Math.sin(a))));
       }
       add(head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 32, 0.018, 6, true), material);
-      return pts;
     });
-    const a = rims[0][0], b = rims[1][16];
+    const a = point(left + rx * 0.85, cy - fy * 0.5);
+    const b = point(right - rx * 0.85, cy - fy * 0.5);
     const middle = a.clone().lerp(b, 0.5); middle.y += 0.025; middle.z += 0.02;
     add(head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([a, middle, b]), 8, 0.018, 6, false), material);
+    [-1, 1].forEach((side) => {
+      const start = point(side < 0 ? left - rx : right + rx, cy);
+      const end = new THREE.Vector3(side * R * 1.02, start.y - 0.04, -0.08);
+      const mid = start.clone().lerp(end, 0.55); mid.x += side * 0.025;
+      add(head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([start, mid, end]), 12, 0.016, 6, false), material);
+    });
   }
 
   // ---------------- Pelo ----------------
@@ -463,6 +468,19 @@ const Characters3D = (() => {
         }
         hairLock(head, hairMat, pts, 0.21 + rand() * 0.035, 0.055);
       }
+      const shine = new THREE.MeshPhongMaterial({
+        color: new THREE.Color(look.hair).lerp(new THREE.Color("#806955"), 0.16),
+        emissive: 0x100c09, specular: 0x362b24, shininess: 14, side: THREE.DoubleSide,
+      });
+      for (let i = 0; i < 5; i++) {
+        const phi = 1.65 + i / 4 * (Math.PI * 2 - 3.3), pts = [];
+        for (let j = 0; j <= 5; j++) {
+          const t = j / 5, a = phi + (look.wavy ? 0.055 : 0.015) * Math.sin(t * 7 + i);
+          const r = R * (0.99 + 0.23 * Math.sin(t * Math.PI * 0.8)) + 0.025;
+          pts.push([Math.sin(a) * r, 0.22 - t * 1.30 * length, Math.cos(a) * r - 0.04]);
+        }
+        hairLock(head, shine, pts, 0.035, 0.018);
+      }
     }
   }
 
@@ -514,15 +532,13 @@ const Characters3D = (() => {
       const ear = ball(head, skin, 0.13 * k, side * R * 0.98, -0.07, -0.06, 0.55, 1.15, 0.85);
       ear.rotation.z = -side * 0.12;
       if (look.earrings) ball(head, mat(look.earrings), 0.055, side * R * 1.07, -0.22, -0.02);
-      if (look.glasses) {
-        limb(head, mat("#8d929b"), [[side * 0.56, 0.06, 0.46], [side * 0.73, 0.06, 0.18], [side * 0.75, 0.0, -0.06]], 0.018);
-      }
     });
 
     if (FRAMES[character.id]) addFrames(head, look, ry, sculpt, FRAMES[character.id]);
 
     const hairMat = new THREE.MeshPhongMaterial({
-      color: new THREE.Color(look.hair), side: THREE.DoubleSide, specular: 0x2c2622, shininess: 14,
+      color: new THREE.Color(look.hair), side: THREE.DoubleSide,
+      emissive: 0x100d0b, specular: 0x2c2622, shininess: 14,
     });
     addHair(head, look, ry, hairMat, seed);
     if (look.hat) addHat(head, look.hat, ry, k);
@@ -602,8 +618,30 @@ const Characters3D = (() => {
     if (o.lapels) {
       seam([[0, 1.76, -0.79], [0, 1.48, -0.79], [0, 1.10, -0.76]], 0.01);
       [-1, 1].forEach((s) => {
-        const lapel = add(group, rbox(0.14, 0.38, 0.045, 0.018), edge, s * 0.22, 1.69, -0.06);
-        lapel.rotation.set(0.12, s * 0.20, -s * 0.48);
+        const shape = new THREE.Shape();
+        shape.moveTo(s * 0.10, 1.84);
+        shape.lineTo(s * 0.32, 1.75);
+        shape.lineTo(s * 0.26, 1.69);
+        shape.lineTo(s * 0.34, 1.66);
+        shape.lineTo(s * 0.09, 1.40);
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.018, bevelEnabled: false });
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i), y = pos.getY(i), localY = y - 0.82;
+          let radius = torsoPts[torsoPts.length - 1].x;
+          for (let j = 1; j < torsoPts.length; j++) {
+            const a = torsoPts[j - 1], b = torsoPts[j];
+            if (localY >= a.y && localY <= b.y) {
+              radius = a.x + (b.x - a.x) * (localY - a.y) / (b.y - a.y);
+              break;
+            }
+          }
+          const z = -0.42 + localY * 0.06 + 0.72 * Math.sqrt(Math.max(0, radius * radius - (x / width) ** 2));
+          pos.setZ(i, pos.getZ(i) + z + 0.015);
+        }
+        geo.computeVertexNormals();
+        add(group, geo, sleeve);
       });
     }
 
