@@ -23,6 +23,8 @@ const ACCEL = 55;
 const BRAKE = 95;
 const STEER = 16;            // desplazamiento lateral por seg a velocidad máxima
 const CENTRIFUGAL = 28;      // deriva muy leve hacia afuera (no "guía" el carro; el volante manda)
+const WALL_MARGIN = 1.2;     // cuánto puede salirse el kart del asfalto antes de tocar la valla
+const WALL_DRAG = 0.9;       // frenado (por segundo) al rozar la valla
 const FIELD_SIZE = 8;        // corredores en pista SIEMPRE (jugadores + rivales), pase lo que pase
 
 // Duración (s) de la intro: toma frontal -> toma trasera -> cada luz del semáforo
@@ -195,7 +197,7 @@ class RaceSim {
   // Fija dónde y cómo se ve un corredor a partir de u/lateral.
   place(r) {
     // TOPE DURO: nadie pasa la valla, pase lo que pase (choques, centrífuga…).
-    const WALL = this.track.half + 1.2;
+    const WALL = this.track.half + WALL_MARGIN;
     r.lateral = Math.max(-WALL, Math.min(WALL, r.lateral));
     const { f, x, y, z } = this.track.point(r.u, r.lateral);
     r.pos = f;
@@ -309,10 +311,10 @@ class RaceSim {
     P.lateral += this._curveAt(P.u) * CENTRIFUGAL * speedPct * dt;
 
     // MURO SÓLIDO: el kart no se pasa de la pista; roza y frena contra la valla
-    const LIMIT = this.track.half + 1.5;
+    const LIMIT = this.track.half + WALL_MARGIN;
     if (P.lateral > LIMIT || P.lateral < -LIMIT) {
       P.lateral = Math.max(-LIMIT, Math.min(LIMIT, P.lateral));
-      if (P.speed > MAX_SPEED * 0.35) { P.speed *= 0.97; P.shake = Math.max(P.shake, 0.06); }
+      if (P.speed > MAX_SPEED * 0.35) { P.speed *= Math.exp(-WALL_DRAG * dt); P.shake = Math.max(P.shake, 0.06); }
     }
     // inclinación del cuerpo (lean) hacia la curva, más marcada.
     // Nota: signo invertido para que el banqueo y el ángulo coincidan con el

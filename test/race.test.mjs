@@ -232,6 +232,19 @@ test("nadie atraviesa la valla", () => {
   assert.ok(Math.abs(P.lateral) <= sim.track.half + 1.5);
 });
 
+test("rozar la valla frena lo mismo a cualquier velocidad de refresco", () => {
+  const speeds = [30, 60, 144].map((fps) => {
+    const sim = race();
+    const P = sim.players[0];
+    put(sim, P, 0, 15);
+    P.speed = MAX_SPEED;
+    for (let i = 0; i < fps * 6; i++) { sim._drive(P, { ...GAS, right: true }, 1 / fps); sim.place(P); }
+    return P.speed;
+  });
+  assert.ok(speeds.every((v) => v < MAX_SPEED * 0.8), speeds.join());
+  assert.ok(Math.max(...speeds) - Math.min(...speeds) < 2, speeds.join());
+});
+
 test("el orden de llegada manda aunque el que ganó siga rodando menos", () => {
   const sim = race({ players: ["betty", "gallo"] });
   const [a, b] = sim.players;

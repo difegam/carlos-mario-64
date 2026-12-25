@@ -16,7 +16,7 @@ Append an object to `WORLDS` in `public/js/track.js`. The Grand Prix cup and onl
     return pts;
   },
   theme: { sky: ["#ff7b39", "#ffb36b", "#ffe3b0"], fog: [0xffc48a, 140, 450],
-           hemi: [0xffe0b0, 0x4a5a30], grass: ["#5a9e3a", "#66ab44"], wall: ["#7b2d8e", "#f4c20d"] },
+           hemi: [0xffe0b0, 0xa8a080], grass: ["#5a9e3a", "#66ab44"], wall: ["#7b2d8e", "#f4c20d"] },
   features: {},
 }
 ```
