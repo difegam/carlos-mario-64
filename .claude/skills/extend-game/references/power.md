@@ -8,10 +8,11 @@
 A power that combines existing effects needs nothing else: the same entry drives players, CPU rivals, icons, sound and online play.
 
 ```js
-{ id: "turbo", name: "VIVE 100", emoji: "⚡", color: "#2e7d32", rivalOdds: 2, sound: "power", boost: 1.8 },
+{ id: "turbo", name: "VIVE 100", emoji: "⚡", color: "#2e7d32", odds: [8, 5], rivalOdds: 2, sound: "power", boost: 1.8 },
 ```
 
-- `rivalOdds`: how many tickets it gets in the CPU rivals' draw; `0` means rivals never get it. Players draw uniformly from `POWERS`, so each new power lowers the odds of the others.
+- `odds`: a player's tickets when running `[first, last]`; places in between are interpolated. Give defensive powers to the leader and comeback powers to the back.
+- `rivalOdds`: how many tickets it gets in the CPU rivals' draw; `0` means rivals never get it. Each new power lowers the odds of the others.
 - `sound`: a name from `sound.js` (see [sound.md](sound.md)).
 - One effect: `boost` (seconds), `star` (seconds), `trap`, `ink`, `lightning`, or `shot`. The comment above `POWERS` describes them and the fields of `shot`.
 

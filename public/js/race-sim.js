@@ -439,13 +439,22 @@ class RaceSim {
 
   _givePower(r) {
     if (r.isPlayer) {
-      r.heldPower = POWERS[(this.random() * POWERS.length) | 0];
+      r.heldPower = this._drawPower(r);
       this._emit("pickup", { who: r.index, power: r.heldPower.id });
       return;
     }
     const draw = POWERS.flatMap((p) => Array(p.rivalOdds).fill(p));
     r.heldPower = draw[(this.random() * draw.length) | 0];
     r.useTimer = 0.4 + this.random() * 1.2;   // lo usan rápido
+  }
+
+  // Sorteo de un jugador: entre las papeletas del primero y las del último, según
+  // el puesto en que va.
+  _drawPower(r) {
+    const back = this.standings().indexOf(r) / (this.racers.length - 1);   // 0 = primero, 1 = último
+    const weights = POWERS.map(({ odds: [first, last] }) => first + (last - first) * back);
+    let ticket = this.random() * weights.reduce((a, b) => a + b);
+    return POWERS.find((p, i) => (ticket -= weights[i]) < 0);
   }
 
   // Los policías solo retienen a humanos: te congelan en vez de darte un poder.

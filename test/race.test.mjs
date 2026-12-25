@@ -135,6 +135,26 @@ test("avisa del retén solo a quien va derecho hacia él", () => {
   assert.equal(sim.retenAhead(P), false);
 });
 
+test("las cajas ayudan más a quien va atrás", () => {
+  const sorteo = (place) => {
+    const sim = race();
+    const P = sim.players[0];
+    // el resto de la parrilla, por delante o por detrás del jugador
+    sim.rivals.forEach((r, i) => put(sim, r, i < place - 1 ? 0.6 : 0.4));
+    put(sim, P, 0.5);
+    assert.equal(sim.standings().indexOf(P), place - 1);
+    const veces = Object.fromEntries(POWERS.map((p) => [p.id, 0]));
+    for (let i = 0; i < 4000; i++) { sim._givePower(P); veces[P.heldPower.id]++; }
+    return veces;
+  };
+  const primero = sorteo(1), medio = sorteo(4), ultimo = sorteo(8);
+  for (const id of ["estrella", "rayo", "azul", "blooper"]) {
+    assert.equal(primero[id], 0, id);
+    assert.ok(medio[id] > 0 && medio[id] < ultimo[id], id);
+  }
+  for (const id of ["platano", "verde"]) assert.ok(primero[id] > ultimo[id], id);
+});
+
 test("nadie atraviesa la valla", () => {
   const sim = race();
   const P = sim.players[0];
