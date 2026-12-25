@@ -23,7 +23,7 @@
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
 </script>
-<link rel="stylesheet" href="style.css?v=65" />
+<link rel="stylesheet" href="style.css?v=66" />
 </head>
 <body>
   <!-- Google Tag Manager (noscript) -->
@@ -95,6 +95,11 @@
           <div class="mode-icon">🌐</div>
           <div class="mode-label">ONLINE</div>
           <div class="mode-soon">CON AMIGOS · HASTA 4</div>
+        </div>
+        <div class="mode-box" data-mode="contrarreloj">
+          <div class="mode-icon">⏱</div>
+          <div class="mode-label">CONTRARRELOJ</div>
+          <div class="mode-soon">CONTRA TU FANTASMA</div>
         </div>
       </div>
       <div class="hint">↑ ↓ ← → para moverte · ENTER para elegir · ESC para volver</div>
@@ -178,6 +183,13 @@
       <div class="hint">← → para elegir copa · ENTER para correr · ESC para volver</div>
     </section>
 
+    <!-- CONTRARRELOJ: elegir pista -->
+    <section id="screen-trackselect" class="screen">
+      <h1 class="retro-title"><span class="title-text">CONTRARRELOJ</span></h1>
+      <div id="track-grid" class="track-grid"></div>
+      <div class="hint">← → para elegir pista · ENTER para correr · ESC para volver</div>
+    </section>
+
     <!-- WORLD INTRO -->
     <section id="screen-worldintro" class="screen">
       <div id="worldintro-progress" class="world-progress">MUNDO 1 DE 3</div>
@@ -253,6 +265,10 @@
         <div id="results-frase" class="results-frase"></div>
         <div id="results-list" class="results-list"></div>
         <div class="results-hint">ENTER / ESC para volver</div>
+        <div class="results-actions">
+          <button type="button" id="trial-repeat" class="online-btn">REPETIR (ENTER)</button>
+          <button type="button" id="trial-exit" class="online-btn">SALIR (ESC)</button>
+        </div>
       </div>
     </section>
 
@@ -287,9 +303,9 @@
   <script src="js/race-sim.js?v=7"></script>
   <script src="js/race-net.js?v=2"></script>
   <script src="js/race-effects.js?v=2"></script>
-  <script src="js/race.js?v=65"></script>
+  <script src="js/race.js?v=66"></script>
   <script src="js/viewer3d.js?v=2"></script>
-  <script src="js/main.js?v=62"></script>
+  <script src="js/main.js?v=63"></script>
   <script src="js/online.js?v=58"></script>
   <script src="js/vendor/qrcode.js?v=1"></script>
   <script src="js/pad-keys.js?v=2"></script>

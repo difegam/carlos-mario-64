@@ -262,7 +262,9 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
 /* ---------- MODE SELECT ---------- */
 .mode-grid {
   display: flex;
-  gap: 60px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 40px;
   margin-top: 20px;
 }
 .mode-box {
@@ -598,6 +600,15 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   color: transparent;
   filter: drop-shadow(2px 2px 0 #000);
 }
+.hud-view .hud-record {
+  position: absolute;
+  top: calc(18px + max(20px, 3vw));
+  right: 70px;
+  font-size: max(12px, 1.3vw);
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 2px 2px 0 #000;
+}
 .hud-view .hud-place {
   position: absolute;
   bottom: 18px;
@@ -870,6 +881,20 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   text-align: center;
 }
 .results-hint { margin-top: 10px; font-size: 0.9vw; color: #cfe; opacity: 0.85; }
+/* contrarreloj: elegir pista */
+.track-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; width: 96%; }
+.track-box { width: 22vw; max-width: 300px; border: 4px solid #666; background: #111; text-align: center; cursor: pointer; }
+.track-box.selected { border-color: #3ea7ff; box-shadow: 0 0 20px #3ea7ff; }
+.track-box canvas { display: block; width: 100%; height: auto; }
+.track-name, .track-record { font-size: max(11px, 1vw); font-weight: 800; padding: 3px 4px; }
+.track-record { color: #ffe600; }
+@media (orientation: portrait) { .track-box { width: 44vw; } }
+
+/* contrarreloj: sin tabla de puestos y con botones para repetir o salir */
+.results-actions { display: none; gap: 14px; flex-wrap: wrap; justify-content: center; }
+#race-results.trial .results-actions { display: flex; }
+#race-results.trial .results-list, #race-results.trial .results-hint { display: none; }
+.hud-view.solo .hud-positions, .hud-view.solo .hud-place { display: none; }
 /* celular acostado: que quepan título, frase y los 8 puestos */
 @media (orientation: landscape) and (max-height: 520px) {
   .results-place { font-size: 3.4vw; margin-bottom: 0; }

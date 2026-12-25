@@ -22,6 +22,12 @@ function racePhase() {
   return Race.current.resultsShown ? "results" : "racing";
 }
 
+// 75.3 -> 1'15"30
+function formatTime(t) {
+  const pad = (n) => String(Math.floor(n)).padStart(2, "0");
+  return `${Math.floor(t / 60)}'${pad(t % 60)}"${pad((t * 100) % 100)}`;
+}
+
 class Race {
   // La carrera en marcha, o null. La ponen y la quitan start() y stop().
   static current = null;
@@ -30,10 +36,13 @@ class Race {
   // grid: orden de parrilla (ids, de delante hacia atrás)
   // onFinish(ids): orden de llegada, al salir los resultados
   // net: { role: "host" | "guest", localIndex } si es online
-  constructor(canvas, { players, grid, onFinish = null, net = null }) {
+  // timeTrial: { record, onRun } corre solo contra el fantasma de `record`
+  // (null la primera vez); onRun(vuelta) al cruzar la meta.
+  constructor(canvas, { players, grid, onFinish = null, net = null, timeTrial = null }) {
     this.canvas = canvas;
     this.onFinish = onFinish;
     this.net = net;
+    this.timeTrial = timeTrial;
     this.world = WORLD;                  // mundo activo (ya fijado por setWorld)
     this.running = false;
     this.resultsShown = false;
@@ -43,7 +52,7 @@ class Race {
     this._onKeyUp = (e) => { this.keys[e.code] = false; };
     this._loop = this._loop.bind(this);
 
-    this.sim = new RaceSim({ track: TRACK, players, grid });
+    this.sim = new RaceSim({ track: TRACK, players, grid, timeTrial: Boolean(timeTrial) });
     this.replica = net && net.role === "guest" ? new RaceReplica(this.sim, net.localIndex) : null;
     this.players = this.sim.players;
     this.racers = this.sim.racers;
@@ -55,6 +64,7 @@ class Race {
     this._initThree();
     this._buildWorld();
     this._buildKarts();
+    this._buildGhost();
     this._buildSprites();
     this._buildHUD();
   }
@@ -1729,6 +1739,36 @@ class Race {
     });
   }
 
+  // El kart del récord, translúcido. No está en la simulación: no choca.
+  _buildGhost() {
+    const record = this.timeTrial?.record;
+    if (!record) return;
+    this.ghost = this._makeBalineraKart(CHARACTERS.find((c) => c.id === record.character));
+    this.ghost.group.traverse((o) => {
+      if (!o.material) return;
+      // copia: varios materiales los comparte el kart del jugador
+      const see = (m) => {
+        const copy = m.clone();
+        copy.color = m.color;   // el tono de piel llega cuando carga la cara
+        return Object.assign(copy, { transparent: true, opacity: 0.4, depthWrite: false });
+      };
+      o.material = Array.isArray(o.material) ? o.material.map(see) : see(o.material);
+    });
+    this.ghost.group.visible = false;
+    this.scene.add(this.ghost.group);
+  }
+
+  _poseGhost() {
+    if (!this.ghost) return;
+    const { group } = this.ghost;
+    group.visible = this.sim.racing;
+    if (!group.visible) return;
+    const { x, y, z, yaw, roll } = ghostPose(this.timeTrial.record, this.sim.raceTime);
+    group.position.set(x, y, z);
+    group.rotation.y = yaw;
+    group.rotation.z = roll;
+  }
+
   // ---------------- Texturas ----------------
   _loadTexture(url) {
     const t = new THREE.TextureLoader().load(url);
@@ -1979,11 +2019,13 @@ class Race {
     const total = FIELD_SIZE; // 8 marcos de posición (tantos como corredores en pista)
     for (const P of this.viewers) {
       const view = document.createElement("div");
-      view.className = "hud-view p" + (P.index + 1);
+      view.className = "hud-view p" + (P.index + 1) + (this.timeTrial ? " solo" : "");
       view.innerHTML =
         '<div class="hud-positions"></div>' +
         `<div class="hud-lap">LAP 1/${this.sim.totalLaps}</div>` +
         '<div class="hud-time">0\'00"00</div>' +
+        (this.timeTrial ? `<div class="hud-record">${this.timeTrial.record
+          ? "RÉCORD " + formatTime(this.timeTrial.record.time) : "SIN RÉCORD"}</div>` : "") +
         '<div class="hud-place">1<span>st</span></div>' +
         '<canvas class="hud-minimap" width="180" height="180"></canvas>' +
         '<div class="race-message"></div>' +
@@ -2105,7 +2147,7 @@ class Race {
   }
 
   _clearOverlays() {
-    document.getElementById("race-results").classList.remove("show");
+    document.getElementById("race-results").classList.remove("show", "trial");
     document.getElementById("ink-overlay").classList.remove("show");
     document.getElementById("flash-overlay").classList.remove("flash");
   }
@@ -2202,6 +2244,7 @@ class Race {
 
     const events = sim.takeEvents();
     this._poseKarts(dt);
+    this._poseGhost();
     this._poseVendedoresCruce();
     this._drawBoxes(dt);
     this._drawThings();
@@ -2293,6 +2336,7 @@ class Race {
   _showResults(order) {
     this.resultsShown = true;
     Sound.stop("reten");       // por si alguien terminó dentro de un retén
+    if (this.timeTrial) { this._showTrialResult(); return; }
     const placeOf = (P) => order.indexOf(P.character.id) + 1;
 
     const listEl = document.getElementById("results-list");
@@ -2316,6 +2360,19 @@ class Race {
     panel.classList.add("show");
 
     if (this.onFinish) this.onFinish(order);
+  }
+
+  // Contrarreloj: tu tiempo frente al récord, sin tabla de puestos.
+  _showTrialResult() {
+    const run = this.sim.run();
+    const { record, onRun } = this.timeTrial;
+    const diff = !record ? "¡PRIMER RÉCORD!"
+      : run.time < record.time ? "¡RÉCORD NUEVO!"
+      : `+${(run.time - record.time).toFixed(2)} s DEL RÉCORD`;
+    document.getElementById("results-place").textContent = formatTime(run.time);
+    document.getElementById("results-frase").textContent = diff;
+    document.getElementById("race-results").classList.add("show", "trial");
+    onRun(run);
   }
 
   // ---------------- Cámaras ----------------
@@ -2378,11 +2435,7 @@ class Race {
   }
 
   _updateHUD() {
-    const t = this.sim.raceTime;
-    const m = Math.floor(t / 60);
-    const s = Math.floor(t % 60);
-    const cs = Math.floor((t * 100) % 100);
-    const timeStr = `${m}'${String(s).padStart(2, "0")}"${String(cs).padStart(2, "0")}`;
+    const timeStr = formatTime(this.sim.raceTime);
 
     const ranking = this.sim.standings();
 
