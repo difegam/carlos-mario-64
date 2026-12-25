@@ -1,5 +1,12 @@
 # Sounds, voices, music
 
+## Where to find sounds
+
+- [Sound Instants, "colombia"](https://soundinstants.com/es/search/colombia)
+- [Myinstants, "colombia"](https://www.myinstants.com/en/search/?name=colombia)
+
+These are for finding and previewing clips. A download is not a license: [Myinstants' terms](https://www.myinstants.com/en/terms_of_use.html) forbid redistribution, and Sound Instants' terms have not been checked. Commit a clip only if you have the rights to it.
+
 ## Cut the file
 
 `npm run clipper` (needs ffmpeg), open `http://127.0.0.1:4517`, drag over the waveform, pick the kind and export. It writes MP3, 44.1 kHz, 128k, peak-normalized to -1 dB:

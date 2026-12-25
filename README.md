@@ -143,6 +143,8 @@ En el recortador abres un audio largo, arrastras sobre la onda para marcar cada 
 
 Usa solo audios e imágenes sobre los que tengas derechos. Tu aporte se publica bajo la licencia MIT. Esa licencia no cubre música de terceros ni la imagen de personas reales.
 
+Para buscar y escuchar clips: [Sound Instants](https://soundinstants.com/es/search/colombia) y [Myinstants](https://www.myinstants.com/en/search/?name=colombia).
+
 ## 📄 Licencia
 
 [MIT](LICENSE) © Jorge Leitón Arias
