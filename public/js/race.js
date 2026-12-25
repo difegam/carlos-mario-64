@@ -6,6 +6,11 @@
 // propias texturas a partir de ellas).
 THREE.Cache.enabled = true;
 
+// Por segundo, para que se vea igual a 30, 60 o 144 fps.
+const CAM_FOLLOW = 9.05;      // rapidez con la que la cámara persigue al kart
+const CAM_FOLLOW_NET = 13.4;  // ídem para el invitado online
+const WHEEL_SPIN = 1.8;       // giro de las ruedas por unidad de velocidad
+
 // ¿Qué tiene delante quien mira esta pantalla?
 //   "racing"   corriendo (o en la intro)
 //   "results"  con los resultados delante, aunque otros sigan corriendo
@@ -1891,7 +1896,7 @@ class Race {
     }
 
     const events = sim.takeEvents();
-    this._poseKarts();
+    this._poseKarts(dt);
     this._drawBoxes(dt);
     this._drawThings();
     this._drawStartLights();
@@ -1911,14 +1916,14 @@ class Race {
     this._maybeShowResults(events);
   }
 
-  _poseKarts() {
+  _poseKarts(dt = 0) {
     for (const { kart, pose, speed, wheelSteer } of this.racers) {
       kart.group.position.set(pose.x, pose.y, pose.z);
       kart.group.rotation.y = pose.yaw;
       kart.group.rotation.z = pose.roll;
       kart.group.scale.setScalar(pose.scale);
       kart.wheels.forEach((w, i) => {
-        w.rotation.x += speed * 0.03;
+        w.rotation.x += speed * WHEEL_SPIN * dt;
         if (i < 2) w.rotation.y = wheelSteer;   // ruedas delanteras giran
       });
     }
@@ -1943,12 +1948,12 @@ class Race {
   _aimCamera(P, shot, dt) {
     // El invitado no sabe en qué toma va la intro: la ve desde atrás. Y sin temblor,
     // que sobre un kart predicho se nota demasiado.
-    if (this.replica) { this._chase(P, 0.2, 0); return; }
+    if (this.replica) { this._chase(P, CAM_FOLLOW_NET, dt, 0); return; }
     if (shot.phase === "introFront") this._introFrontCam(P, shot.t);
     else if (shot.phase === "introBack") this._introBackCam(P, shot.t);
     else if (P.finished) { P.finishTime += dt; this._updateFinishCamera(P); }
     else if (P.reten) this._updateRetenCamera(P);
-    else this._chase(P, 0.14, P.shake);
+    else this._chase(P, CAM_FOLLOW, dt, P.shake);
     if (shot.phase === "lights" && P === this.viewers[0]) this._billboardLights();
   }
 
@@ -2049,10 +2054,12 @@ class Race {
     };
   }
 
-  _chase(P, lerp, shake) {
+  // rate: rapidez del seguimiento (misma fórmula que THREE.MathUtils.damp).
+  _chase(P, rate, dt, shake) {
+    const k = 1 - Math.exp(-rate * dt);
     const { pos, look } = this._chaseTarget(P);
-    P.camPos.lerp(pos, lerp);
-    P.camLook.lerp(look, lerp);
+    P.camPos.lerp(pos, k);
+    P.camLook.lerp(look, k);
     P.camera.position.copy(P.camPos);
     if (shake > 0) {
       P.camera.position.x += (Math.random() - 0.5) * shake * 1.6;
