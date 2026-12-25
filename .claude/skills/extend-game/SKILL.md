@@ -21,6 +21,7 @@ Plain browser JS with global scripts: no build step, no modules. Code, ids and o
 | `main.js`, `online.js` | menus and screens; online rooms |
 
 Read the reference for what you are changing instead of the whole code.
+When searching `public/js`, exclude `public/js/vendor/` from text searches to avoid minified library output.
 
 | Change | Read |
 |---|---|
@@ -35,7 +36,7 @@ Read the reference for what you are changing instead of the whole code.
 2. Bump `?v=N` in `public/index.html` for each `js/*.js` or `style.css` you edited. Browsers keep the old file otherwise. The visible `#build-tag` there is optional.
 3. `npm run check` must report 0 errors. It covers missing files, missing registrations and a too-small selection grid.
 4. `npm test` must pass. It runs the race rules in Node (`test/`) and the tools' own tests (needs ffmpeg). Neither check covers how things look or sound.
-5. `npm start`, open `http://localhost:8000` and try it. For powers and sounds also test online with two tabs (🌐 ONLINE): the host simulates the race; a guest predicts only its own kart (`RaceReplica`) and replays the rest. If you cannot run a server, say that nothing was checked visually.
+5. Start with `PORT=4637 npm start`, open `http://localhost:4637` and try it. Choose another free, uncommon port if needed. For powers and sounds also test online with two tabs (🌐 ONLINE): the host simulates the race; a guest predicts only its own kart (`RaceReplica`) and replays the rest. If you cannot run a server, say that nothing was checked visually.
 
 A new `public/js/` file needs a `<script>` in `index.html`, placed after what it uses, and an entry in `files` in `test/load-game.mjs` if tests use it.
 
