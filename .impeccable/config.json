@@ -1,0 +1,35 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "public/index.html"
+        ],
+        "createdAt": "2026-12-25T23:00:14.789Z",
+        "reason": "Agent: retro-title uses the existing arcade title gradient via title-text"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "public/style.css"
+        ],
+        "createdAt": "2026-12-25T23:00:14.808Z",
+        "reason": "Agent: existing arcade titles and HUD readouts intentionally use the game color gradients"
+      },
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "public/style.css"
+        ],
+        "createdAt": "2026-12-25T23:00:14.826Z",
+        "reason": "Agent: podium-block uses a white top edge to depict the raised podium surface"
+      }
+    ]
+  }
+}

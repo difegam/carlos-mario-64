@@ -270,6 +270,7 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
 .mode-box {
   width: min(220px, 21vw);
   height: min(220px, 21vw);
+  padding: 8px;
   background: #111;
   border: 5px solid #666;
   display: flex;
@@ -291,14 +292,15 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   color: #ffe600;
 }
 .mode-label {
-  font-size: 1.3vw;
+  font-size: clamp(12px, 1.3vw, 20px);
   font-weight: bold;
-  letter-spacing: 2px;
+  letter-spacing: 1px;
+  text-align: center;
 }
 .mode-soon {
   position: absolute;
   bottom: 10px;
-  font-size: 0.7vw;
+  font-size: clamp(9px, 0.7vw, 13px);
   color: #ff6b6b;
   letter-spacing: 1px;
 }
@@ -1124,6 +1126,8 @@ body:has(#screen-promo.active) #touch-pad { display: none !important; }
   /* MODE SELECT: las dos cajas en columna para que quepan en vertical */
   .mode-grid { flex-wrap: wrap; justify-content: center; gap: 18px; }
   .mode-box { width: 40vw; height: 40vw; max-width: 200px; max-height: 200px; }
+  .mode-box { gap: 6px; }
+  .mode-soon { position: static; text-align: center; }
   .mode-icon { font-size: 36px; }
 
   /* CHARACTER SELECT: rejilla más ancha y legible */
