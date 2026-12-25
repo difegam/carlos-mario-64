@@ -11,6 +11,8 @@ const CAM_FOLLOW = 9.05;      // rapidez con la que la cámara persigue al kart
 const CAM_FOLLOW_NET = 13.4;  // ídem para el invitado online
 const WHEEL_SPIN = 1.8;       // giro de las ruedas por unidad de velocidad
 
+const SHELF = 32;   // ancho del terreno plano junto a la pista (mundos con lomas)
+
 // ¿Qué tiene delante quien mira esta pantalla?
 //   "racing"   corriendo (o en la intro)
 //   "results"  con los resultados delante, aunque otros sigan corriendo
@@ -112,9 +114,11 @@ class Race {
     this.maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
     const night = !!th.night;
-    scene.add(new THREE.HemisphereLight(th.hemi[0], th.hemi[1], night ? 0.85 : 1.05));
+    // De día, cielo + sol suman ~1 sobre el piso: más que eso quema los colores
+    // (el asfalto se veía blanco y el césped neón).
+    scene.add(new THREE.HemisphereLight(th.hemi[0], th.hemi[1], night ? 0.85 : 0.6));
     // De día: sol blanco fuerte. De noche: luz de luna azulada y tenue.
-    const sun = new THREE.DirectionalLight(night ? 0x9fb4ff : 0xffffff, night ? 0.3 : 0.75);
+    const sun = new THREE.DirectionalLight(night ? 0x9fb4ff : 0xffffff, night ? 0.3 : 0.48);
     sun.position.set(80, 160, 60);
     scene.add(sun);
     if (night) {
@@ -142,6 +146,7 @@ class Race {
     // para que nunca cubra la carretera ni el kart (antes "el pasto tapaba").
     const hasHills = !!(this.world.features && this.world.features.bigHills);
     const GROUND_Y = hasHills ? -7 : -0.3;
+    this.groundY = GROUND_Y;
 
     // Césped
     const grassTex = this._grassTexture();
@@ -158,7 +163,7 @@ class Race {
     const roadTex = this._roadTexture();
     roadTex.wrapT = THREE.RepeatWrapping;
     roadTex.wrapS = THREE.ClampToEdgeWrapping;
-    roadTex.repeat.set(1, segs / 6);
+    roadTex.repeat.set(1, 1 / 6);   // la UV ya cuenta segmentos: 1 textura cada 6
     roadTex.anisotropy = this.maxAniso;
 
     const positions = [], uvs = [];
@@ -167,7 +172,7 @@ class Race {
     const rumbleR = { pos: [], uv: [] };
     const wall = { pos: [], uv: [] };    // muro derecho (a rayas)
     const wallL = { pos: [], uv: [] };   // muro izquierdo (a rayas)
-    const skirt = { pos: [], uv: [], idx: [] };   // faldón que baja la pista al terreno
+    const bank = { pos: [], uv: [], idx: [] };    // terraplén que une la pista con el terreno
     const RUMBLE = 2.2, WALL_H = 3.5;
     // (hasHills y GROUND_Y se definieron arriba, junto al césped)
 
@@ -197,26 +202,32 @@ class Race {
       wallL.pos.push(wlx, ey, wlz, wlx, ey + WALL_H, wlz);
       wallL.uv.push(u, 0, u, 1);
 
-      // faldón de césped: dos paredes verticales que bajan de los bordes al suelo
+      // terraplén: a cada lado, una franja plana (donde se apoyan árboles, casas
+      // y vallas) y luego una ladera que baja hasta el césped
       if (hasHills) {
-        const olx = lx - n.x * RUMBLE, olz = lz - n.z * RUMBLE;   // borde exterior izq
-        const orx = rx + n.x * (RUMBLE + 0.5), orz = rz + n.z * (RUMBLE + 0.5);
-        // base del faldón: nunca por encima de la pista (evita faldón invertido)
-        const gy = Math.min(GROUND_Y, ey - 0.01);
-        // orden: izq-top, izq-ground, der-top, der-ground (dos tiras)
-        skirt.pos.push(olx, ey, olz, olx, gy, olz, orx, ey, orz, orx, gy, orz);
-        skirt.uv.push(0, 0, 0, 1, 0, 0, 0, 1);
+        const inner = ROAD_HALF + RUMBLE, shelf = ROAD_HALF + SHELF;
+        const foot = shelf + this._bankRun(ey);
+        for (const side of [-1, 1]) {
+          for (const d of [inner, shelf, foot]) {
+            const x = f.pos.x + n.x * d * side, z = f.pos.z + n.z * d * side;
+            // el borde interior sube hasta la pista para no dejar rendija
+            bank.pos.push(x, d === inner ? ey : this._groundAt(ey, d), z);
+            bank.uv.push(x / 25, z / 25);
+          }
+        }
       }
 
       if (i < segs) {
         const a = i * 2;
         indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
         if (hasHills) {
-          const s = i * 4;   // 4 vértices de faldón por segmento
-          // tira izquierda (vértices s, s+1 y s+4, s+5)
-          skirt.idx.push(s, s + 1, s + 4, s + 1, s + 5, s + 4);
-          // tira derecha (vértices s+2, s+3 y s+6, s+7)
-          skirt.idx.push(s + 2, s + 3, s + 6, s + 3, s + 7, s + 6);
+          // 6 vértices por segmento: 3 a la izquierda y 3 a la derecha
+          for (const k of [0, 1, 3, 4]) {
+            const s = i * 6 + k, t = s + 6;
+            // el lado derecho se recorre al revés para que ambas caras miren arriba
+            if (k < 3) bank.idx.push(s, t, s + 1, s + 1, t, t + 1);
+            else bank.idx.push(s, s + 1, t, s + 1, t + 1, t);
+          }
         }
       }
     }
@@ -225,8 +236,8 @@ class Race {
       new THREE.MeshLambertMaterial({ map: roadTex }), 0.01));
 
     const rumbleMat = new THREE.MeshLambertMaterial({ map: this._rumbleTexture() });
-    rumbleMat.map.wrapS = THREE.RepeatWrapping;
-    rumbleMat.map.repeat.set(segs / 3, 1);
+    rumbleMat.map.wrapS = rumbleMat.map.wrapT = THREE.RepeatWrapping;
+    rumbleMat.map.repeat.set(1 / 3, 1);   // la UV ya cuenta segmentos: 1 textura cada 3
     rumbleMat.map.rotation = Math.PI / 2;
     for (const r of [rumbleL, rumbleR]) this.scene.add(this._mesh(r.pos, r.uv, indices, rumbleMat));
 
@@ -237,12 +248,12 @@ class Race {
     const wallMat = new THREE.MeshLambertMaterial({ map: wallTex, side: THREE.DoubleSide });
     for (const w of [wall, wallL]) this.scene.add(this._mesh(w.pos, w.uv, indices, wallMat));
 
-    // Faldón de césped bajo la pista (solo mundos con lomas)
-    if (hasHills && skirt.pos.length) {
-      const skirtMat = new THREE.MeshLambertMaterial({
-        color: new THREE.Color(this.world.theme.grass[0]), side: THREE.DoubleSide,
-      });
-      this.scene.add(this._mesh(skirt.pos, skirt.uv, skirt.idx, skirtMat));
+    // Terraplén de césped junto a la pista (solo mundos con lomas)
+    if (hasHills) {
+      const bankTex = this._grassTexture();
+      bankTex.repeat.set(1, 1);   // la UV ya va en unidades de textura
+      this.scene.add(this._mesh(bank.pos, bank.uv, bank.idx,
+        new THREE.MeshLambertMaterial({ map: bankTex })));
     }
 
     // Línea de meta
@@ -616,7 +627,7 @@ class Race {
         lamp.position.set(f.pos.x, f.pos.y + topH - 1.4, f.pos.z);
         lamp.rotation.y = Math.atan2(f.tangent.x, f.tangent.z);
         this.scene.add(lamp);
-        const glow = new THREE.PointLight(0xffe6a8, 1.2, 50, 1.4);
+        const glow = new THREE.PointLight(0xffe6a8, 0.3, 50, 1.4);   // tenue: varias se suman
         glow.position.set(f.pos.x, f.pos.y + topH - 3, f.pos.z);
         this.scene.add(glow);
       }
@@ -844,24 +855,40 @@ class Race {
     this.scene.add(plane);
   }
 
+  // Muestras del trazado (x, y, z) para buscar el punto de pista más cercano.
+  _samples() {
+    if (!this._trackSamples) {
+      this._trackSamples = Array.from({ length: 260 }, (_, i) => TRACK.curve.getPointAt(i / 260));
+    }
+    return this._trackSamples;
+  }
+
   // ¿el punto (x,z) está sobre/cerca de CUALQUIER parte de la pista? Se usa para
   // no plantar árboles/flores encima del asfalto en circuitos serpenteantes
   // (el Mundo 3 se cruza consigo mismo y causaba distorsión en el piso).
   _nearTrack(x, z, margin) {
-    if (!this._trackSamples) {
-      this._trackSamples = [];
-      const N = 260;
-      for (let i = 0; i < N; i++) {
-        const p = TRACK.curve.getPointAt(i / N);
-        this._trackSamples.push({ x: p.x, z: p.z });
-      }
+    return this._samples().some((p) => Math.hypot(p.x - x, p.z - z) < margin);
+  }
+
+  // Largo horizontal de la ladera (45°) que baja de la pista al césped.
+  _bankRun(trackY) {
+    return Math.max(0.01, trackY - 0.3 - this.groundY);
+  }
+
+  // Altura del suelo a 'dist' del eje de la pista, cuya altura ahí es trackY.
+  _groundAt(trackY, dist) {
+    const drop = Math.max(0, dist - ROAD_HALF - SHELF);
+    return Math.max(this.groundY, trackY - 0.3 - drop);
+  }
+
+  // Altura del suelo en cualquier punto (x,z) del mundo.
+  _terrainY(x, z) {
+    let best = Infinity, trackY = 0;
+    for (const p of this._samples()) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < best) { best = d; trackY = p.y; }
     }
-    const m2 = margin * margin;
-    for (const p of this._trackSamples) {
-      const dx = p.x - x, dz = p.z - z;
-      if (dx * dx + dz * dz < m2) return true;
-    }
-    return false;
+    return this._groundAt(trackY, best);
   }
 
   _buildTrees() {
@@ -900,7 +927,7 @@ class Race {
         g.add(leaf);
         y += 1.4 - k * 0.2;
       });
-      g.position.set(x, 0, z);
+      g.position.set(x, this._terrainY(x, z), z);
       const s = 0.85 + Math.random() * 0.7;
       g.scale.set(s, s, s);
       this.scene.add(g);
@@ -910,7 +937,7 @@ class Race {
         const bx = x + (Math.random() - 0.5) * 6, bz = z + (Math.random() - 0.5) * 6;
         if (!this._nearTrack(bx, bz, ROAD_HALF + 3)) {
           const bush = new THREE.Mesh(bushGeo, bushMat);
-          bush.position.set(bx, 0.8, bz);
+          bush.position.set(bx, this._terrainY(bx, bz) + 0.8, bz);
           bush.scale.setScalar(0.7 + Math.random() * 0.6);
           this.scene.add(bush);
         }
@@ -922,10 +949,7 @@ class Race {
     const night = !!this.world.theme.night;
     if (night) { this._buildNightScenery(); return; }
     // Panorama de montañas verdes alrededor (cilindro con textura pintada)
-    this._addPanorama(
-      [[0, "#9fd8ff"], [1, "#cfeeff"]],
-      [["#6fae5a", 0.55], ["#5c9e4a", 0.68], ["#4a8a3b", 0.82]]
-    );
+    this._addPanorama([["#6fae5a", 0.55], ["#5c9e4a", 0.68], ["#4a8a3b", 0.82]]);
 
     // Nubes (sprites blancos en el cielo)
     const cloudTex = this._canvasTexture((g, w, h) => {
@@ -965,25 +989,24 @@ class Race {
       const { x: fx, z: fz } = trackPoint(u, dist * side);
       if (this._nearTrack(fx, fz, ROAD_HALF + 2)) continue;   // no sobre el asfalto
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flowerTex, transparent: true, depthWrite: false }));
-      s.position.set(fx, 0.8, fz);
+      s.position.set(fx, this._terrainY(fx, fz) + 0.8, fz);
       s.scale.setScalar(1.3);
       this.scene.add(s);
     }
   }
 
-  // Cilindro de fondo: cielo en degradado + capas de montañas [color, altura].
+  // Cilindro de fondo con capas de montañas [color, altura]. El cielo queda
+  // transparente para que se vea el de la escena, sin borde entre ambos.
   // extra(g, w, h) pinta encima lo propio de cada escenario.
-  _addPanorama(skyStops, layers, extra) {
+  _addPanorama(layers, extra) {
     const tex = this._canvasTexture((g, w, h) => {
-      const sky = g.createLinearGradient(0, 0, 0, h);
-      for (const [at, color] of skyStops) sky.addColorStop(at, color);
-      g.fillStyle = sky; g.fillRect(0, 0, w, h);
+      const N = 11, step = w / N;   // N montañas enteras: el final empalma con el inicio
       for (const [color, base] of layers) {
         g.fillStyle = color;
         g.beginPath(); g.moveTo(0, h); g.lineTo(0, h * base);
-        for (let x = 0; x < w; x += 90) {
+        for (let i = 0; i < N; i++) {
           const peak = h * base - (40 + Math.random() * 90);
-          g.quadraticCurveTo(x + 40, peak, x + 90, h * base);
+          g.quadraticCurveTo((i + 0.45) * step, peak, (i + 1) * step, h * base);
         }
         g.lineTo(w, h); g.closePath(); g.fill();
       }
@@ -993,9 +1016,12 @@ class Race {
     tex.repeat.set(4, 1);
     const pano = new THREE.Mesh(
       new THREE.CylinderGeometry(620, 620, 220, 48, 1, true),
-      new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false })
+      new THREE.MeshBasicMaterial({
+        map: tex, side: THREE.BackSide, fog: false, transparent: true, depthWrite: false,
+      })
     );
     pano.position.y = 60;
+    pano.renderOrder = -1;   // detrás de nubes y demás sprites transparentes
     this.scene.add(pano);
   }
 
@@ -1003,7 +1029,6 @@ class Race {
   _buildNightScenery() {
     // Panorama: montañas oscuras en silueta con lucecitas del pueblo en la falda.
     this._addPanorama(
-      [[0, "#05070f"], [0.6, "#0b1430"], [1, "#241836"]],   // abajo: resplandor morado
       [["#0c1526", 0.58], ["#0a1120", 0.70], ["#070c18", 0.84]],
       (g, w, h) => {
         // lucecitas del pueblo salpicadas en la falda de la montaña
@@ -1143,7 +1168,7 @@ class Race {
     );
     const roofMat = new THREE.MeshLambertMaterial({ color: 0x5a3326 });
     const winMat = new THREE.MeshBasicMaterial({ color: 0xffe6a0 });   // ventanas encendidas
-    const spots = [[-80, -60], [80, -60], [-80, 70], [95, 75], [0, -150], [-150, 20]];
+    const spots = [[-80, -60], [80, -60], [-80, 70], [70, 50], [0, -150], [-150, 20]];
     for (let i = 0; i < spots.length; i++) {
       const [x, z] = spots[i];
       if (this._nearTrack(x, z, ROAD_HALF + 10)) continue;
@@ -1170,7 +1195,7 @@ class Race {
         bulb.position.set(-w / 2 + t * w, h + 0.4 + Math.sin(t * Math.PI) * 0.6, d / 2 + 0.3);
         grp.add(bulb);
       }
-      grp.position.set(x, this._nearestTrackY(x, z) - 1, z);
+      grp.position.set(x, this._terrainY(x, z) - 0.5, z);
       this.scene.add(grp);
     }
 
@@ -1301,23 +1326,9 @@ class Race {
     const lamp = new THREE.PointLight(0xffcf8a, 1.4, 140, 2);
     lamp.position.set(0, 16, ND / 2 + 14); g.add(lamp);
 
-    g.position.set(x, this._nearestTrackY(x, z) - 2, z);
+    g.position.set(x, this._terrainY(x, z) - 0.5, z);
     g.rotation.y = Math.atan2(-x, -z);      // la fachada mira hacia el centro/pista
     this.scene.add(g);
-  }
-
-  // Altura (y) de la carretera más cercana a (x,z). En los mundos con lomas la
-  // pista flota sobre el césped, así que los adornos de borde se apoyan a ESA
-  // altura para no quedar enterrados (antes solo asomaba el sombrero).
-  _nearestTrackY(x, z) {
-    let best = Infinity, by = 0;
-    const N = 240;
-    for (let i = 0; i < N; i++) {
-      const p = TRACK.curve.getPointAt(i / N);
-      const dx = p.x - x, dz = p.z - z, d = dx * dx + dz * dz;
-      if (d < best) { best = d; by = p.y; }
-    }
-    return by;
   }
 
   // ---------------- Muñecos de AÑO VIEJO sentados (Mundo 4) ----------------
